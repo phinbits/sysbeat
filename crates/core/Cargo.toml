@@ -1,0 +1,27 @@
+[package]
+name = "sysbeat-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+
+# Windows reads these two itself: sysinfo adds up unlike GPU engines there, and doesn't say which
+# network adapters are hardware.
+[target.'cfg(not(windows))'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["gpu", "network"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc", "ps"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_System_Performance",
+    "Win32_System_Power",
+] }
