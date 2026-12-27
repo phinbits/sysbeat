@@ -35,7 +35,10 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      # A release build for Windows takes 20 minutes, so only a run started by hand makes one.
+      BUILD: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'debug' }}
     defaults:
       run:
         shell: bash
@@ -46,22 +49,22 @@ jobs:
           rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
       - name: Build for Windows
         if: runner.os == 'Windows'
-        run: cargo build --release -p sysbeat --locked
+        run: cargo build --profile "${BUILD/debug/dev}" -p sysbeat --locked
       - name: Start it for a moment
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $app = Start-Process target/release/sysbeat.exe -PassThru -RedirectStandardError errors.txt
+          $app = Start-Process "target/$env:BUILD/sysbeat.exe" -PassThru -RedirectStandardError errors.txt
           Start-Sleep 15
           Get-Content errors.txt
           if ($app.HasExited) { throw "It ended with $($app.ExitCode)" }
           Stop-Process $app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && env.BUILD == 'release'
         with:
           name: sysbeat-windows
           path: target/release/sysbeat.exe

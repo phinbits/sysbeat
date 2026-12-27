@@ -197,7 +197,11 @@ fn details(module: Module) -> Vec<Line> {
             vec![Line::Bars(vec![
                 82.0, 64.0, 71.0, 38.0, 22.0, 9.0, 4.0, 0.0,
             ])],
-            facts(&[("Load average", "3.42  2.87  2.51"), ("Up for", "3 d 4 h")]),
+            // Windows has no load average.
+            facts(
+                &[("Load average", "3.42  2.87  2.51"), ("Up for", "3 d 4 h")]
+                    [usize::from(cfg!(windows))..],
+            ),
             processes(["136.5%", "24.6%", "18.0%", "1.4%", "0.0%"]),
         ]
         .concat(),

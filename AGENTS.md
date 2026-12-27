@@ -84,7 +84,9 @@ cargo run -p sysbeat -- --snap target/popup.png --scene busy --theme dark
 This works in debug builds only. A release build ignores the flags and starts the real app.
 
 GitHub runs the same checks on macOS and Windows for every push (`.github/workflows/ci.yml`), then starts
-the Windows build for a moment. Its Rust version is pinned there, as a new one may bring new lints.
+the Windows build for a moment. A run started by hand (`gh workflow run ci.yml`) does so with a release
+build and keeps `sysbeat.exe` for a week. The Rust version is pinned there, as a new one may bring new
+lints.
 
 ## Release builds
 
@@ -128,4 +130,5 @@ the Windows build for a moment. Its Rust version is pinned there, as a new one m
 
 ## Not yet tried
 
-The Windows build has only been compiled, never run. Remove this section once it has been.
+On Windows, only the tests and a 15-second start have run, both on GitHub. Nobody has seen the strip,
+the tray icon or the popup there. Remove this section once someone has.

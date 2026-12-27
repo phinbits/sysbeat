@@ -80,8 +80,17 @@ mod tests {
 
     #[test]
     fn an_address_leads_to_its_interface() {
-        let name = interface(IpAddr::from([127, 0, 0, 1])).unwrap();
-        assert!(name.to_lowercase().starts_with("lo"), "{name}");
+        if cfg!(windows) {
+            // The list leaves out the loopback there. Offline, there is no other address to try.
+            let address = crate::network::local_address();
+            assert!(
+                address.is_none_or(|a| interface(a).is_some()),
+                "{address:?}"
+            );
+        } else {
+            let name = interface(IpAddr::from([127, 0, 0, 1])).unwrap();
+            assert!(name.starts_with("lo"), "{name}");
+        }
     }
 
     #[test]

@@ -38,9 +38,10 @@ mod source {
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::System::Performance::{
-        PDH_CSTATUS_NEW_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER,
-        PDH_HQUERY, PDH_INVALID_DATA, PDH_MORE_DATA, PDH_NO_DATA, PdhAddEnglishCounterW,
-        PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+        PDH_CSTATUS_INVALID_DATA, PDH_CSTATUS_NEW_DATA, PDH_FMT_COUNTERVALUE_ITEM_W,
+        PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_INVALID_DATA, PDH_MORE_DATA, PDH_NO_DATA,
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW,
     };
     use windows_sys::core::w;
 
@@ -120,7 +121,10 @@ mod source {
                         return Ok(items.iter().filter_map(engine).collect());
                     }
                     // Invalid: the first read has no earlier one to compare with.
-                    0 | PDH_NO_DATA | PDH_INVALID_DATA => return Ok(Vec::new()),
+                    // Windows has two codes for that.
+                    0 | PDH_NO_DATA | PDH_INVALID_DATA | PDH_CSTATUS_INVALID_DATA => {
+                        return Ok(Vec::new());
+                    }
                     failed => return Err(error(failed)),
                 }
             }
