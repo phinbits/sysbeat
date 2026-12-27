@@ -1,22 +1,33 @@
-//! Metrics and gauge drawing. No UI framework and no window code.
+//! What modules are and the ones that come with the app, and gauge drawing. No UI framework and no
+//! window code.
 
+mod alerts;
 mod battery;
+mod connection;
 mod disk;
 mod font;
 pub mod format;
 mod gauge;
 mod gpu;
+mod health;
 mod history;
+mod latency;
+mod memory;
 mod module;
+mod modules;
 mod network;
+mod process;
+mod public_address;
 mod rate;
-mod sample;
+mod render;
 
-pub use battery::{Battery, Power};
-pub use disk::{Activity, Disk};
+pub use alerts::Alerts;
+pub use battery::percent_on_battery;
 pub use font::FontError;
-pub use gauge::{Gauge, GaugeRenderer, GaugeStyle, Image, Reading};
+pub use gauge::{Backing, BarWidth, Bars, Click, Corners, Gauge, Look, ScreenRect, strip_width};
 pub use history::History;
-pub use module::Module;
-pub use network::Traffic;
-pub use sample::{Sample, Sampler};
+pub use module::{
+    ARROWS, Alert, Ask, DASH, Details, Flags, Graph, Info, Line, Meter, Module, PER_SECOND, Part,
+    Place, Reading, Toggle, Unit,
+};
+pub use render::{GaugeRenderer, GaugeStyle, Image};

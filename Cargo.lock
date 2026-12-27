@@ -504,6 +504,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rune-objc"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
@@ -957,7 +970,10 @@ name = "sysbeat"
 version = "0.1.0"
 dependencies = [
  "rune",
+ "rune-notify",
+ "rune-objc",
  "sysbeat-core",
+ "sysbeat-plugins",
  "sysbeat-taskbar",
 ]
 
@@ -966,6 +982,7 @@ name = "sysbeat-core"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "libc",
  "objc2-core-foundation",
  "objc2-io-kit",
  "sysinfo",
@@ -973,9 +990,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysbeat-plugins"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rune-json",
+ "sysbeat-core",
+ "windows-sys",
+]
+
+[[package]]
 name = "sysbeat-taskbar"
 version = "0.1.0"
 dependencies = [
+ "objc2-core-foundation",
+ "rune-objc",
  "sysbeat-core",
  "windows-sys",
 ]

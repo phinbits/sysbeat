@@ -1,0 +1,20 @@
+[package]
+name = "sysbeat-plugins"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sysbeat-core.workspace = true
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

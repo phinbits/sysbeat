@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ab_glyph::FontVec;
+use ab_glyph::{FontVec, VariableFont};
 
 /// The OS interface font, in order of preference.
 #[cfg(target_os = "macos")]
@@ -36,7 +36,13 @@ pub(crate) fn system_font() -> Result<FontVec, FontError> {
             .map_err(|e| e.to_string())
             .and_then(|data| FontVec::try_from_vec_and_index(data, 0).map_err(|e| e.to_string()));
         match loaded {
-            Ok(font) => return Ok(font),
+            Ok(mut font) => {
+                // San Francisco's shapes for small text, and heavier than Regular because macOS
+                // tints menu bar images a little grey. Other fonts lack these axes.
+                font.set_variation(b"opsz", 17.0);
+                font.set_variation(b"wght", 590.0);
+                return Ok(font);
+            }
             Err(reason) => failures.push(format!("{}: {reason}", path.display())),
         }
     }

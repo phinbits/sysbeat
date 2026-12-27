@@ -6,8 +6,13 @@ publish.workspace = true
 
 [dependencies]
 sysbeat-core.workspace = true
+sysbeat-plugins.workspace = true
 # Pre-release: only this crate may use it. Bump the rev on purpose, never to a branch.
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 sysbeat-taskbar.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["app-kit"] }

@@ -1,11 +1,12 @@
 use std::cell::RefCell;
 use std::io;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use sysbeat_core::{Gauge, GaugeRenderer, GaugeStyle, Image};
+use sysbeat_core::{Click, Gauge, GaugeRenderer, GaugeStyle, Image, ScreenRect};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -13,13 +14,15 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_HWNDPREV, GetMessageW,
-    GetWindow, GetWindowRect, HWND_MESSAGE, HWND_TOP, IsWindow, MA_NOACTIVATE, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
-    WM_APP, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    GetWindow, GetWindowRect, HWND_MESSAGE, HWND_TOP, IsWindow, KillTimer, MA_NOACTIVATE, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
+    SetWindowPos, WM_APP, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_POWERBROADCAST, WM_RBUTTONUP,
+    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW,
 };
 use windows_sys::core::{PCWSTR, w};
 
+use crate::away::{self, Away};
 use crate::surface::present;
 use crate::taskbar::{Taskbar, height, is_light};
 
@@ -29,41 +32,63 @@ const WM_GAUGES: u32 = WM_APP;
 const WM_STOP: u32 = WM_APP + 1;
 /// Explorer announces neither a re-layout nor its own restart to a child window, so poll.
 const FOLLOW_TASKBAR_MS: u32 = 1000;
+const FOLLOW_TIMER: usize = 1;
 
-/// `[x, y, width, height]` in physical desktop pixels.
-pub type ScreenRect = [i32; 4];
-
-type OnClick = Box<dyn Fn(ScreenRect)>;
+/// Gets the pointer's x, or nothing for a right-click, the strip and its pixels per point.
+type OnClick = Box<dyn Fn(Option<i32>, ScreenRect, f32)>;
 
 /// The running strip. It lives on its own thread; dropping it removes it from the taskbar.
 pub struct Strip {
     host: isize,
     gauges: Arc<Mutex<Vec<Gauge>>>,
+    placed: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Strip {
     pub fn new(
-        renderer: GaugeRenderer,
-        on_click: impl Fn(ScreenRect) + Send + 'static,
+        renderer: Arc<GaugeRenderer>,
+        on_click: impl Fn(Click) + Send + 'static,
+        on_away: impl Fn(bool) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let gauges = Arc::new(Mutex::new(Vec::new()));
+        let placed = Arc::new(AtomicBool::new(false));
         let (ready, started) = channel();
-        let shared = gauges.clone();
+        let (shared, clicked) = (gauges.clone(), gauges.clone());
+        let is_placed = placed.clone();
+        let on_click = move |x: Option<i32>, bounds, scale| {
+            let Some(x) = x else {
+                return on_click(Click::on_all(bounds));
+            };
+            let gauges = clicked.lock().unwrap_or_else(PoisonError::into_inner);
+            on_click(Click::at(x, bounds, (&gauges, scale)));
+        };
         let thread = std::thread::Builder::new()
             .name("taskbar-strip".into())
-            .spawn(move || run(View::new(renderer, shared), Box::new(on_click), &ready))?;
+            .spawn(move || {
+                VIEW.set(Some(View::new(renderer, shared, is_placed)));
+                ON_CLICK.set(Some(Box::new(on_click)));
+                AWAY.set(Some(Away::new(on_away)));
+                run(&ready);
+            })?;
         let host = started.recv().map_err(io::Error::other)??;
         Ok(Self {
             host,
             gauges,
+            placed,
             thread: Some(thread),
         })
     }
 
+    /// Without gauges the strip leaves the taskbar.
     pub fn set(&self, gauges: Vec<Gauge>) {
         *self.gauges.lock().unwrap_or_else(PoisonError::into_inner) = gauges;
         self.post(WM_GAUGES);
+    }
+
+    /// Whether the taskbar has it. Not when docked left or right.
+    pub fn is_placed(&self) -> bool {
+        self.placed.load(Ordering::Relaxed)
     }
 
     fn post(&self, message: u32) {
@@ -86,11 +111,10 @@ impl Drop for Strip {
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     static ON_CLICK: RefCell<Option<OnClick>> = const { RefCell::new(None) };
+    static AWAY: RefCell<Option<Away>> = const { RefCell::new(None) };
 }
 
-fn run(view: View, on_click: OnClick, ready: &Sender<io::Result<isize>>) {
-    VIEW.set(Some(view));
-    ON_CLICK.set(Some(on_click));
+fn run(ready: &Sender<io::Result<isize>>) {
     let host = create_host();
     let failed = host.is_err();
     if ready.send(host).is_err() || failed {
@@ -135,8 +159,11 @@ fn create_host() -> io::Result<isize> {
             instance,
             null(),
         );
-        if host.is_null() || SetTimer(host, 1, FOLLOW_TASKBAR_MS, None) == 0 {
+        if host.is_null() || SetTimer(host, FOLLOW_TIMER, FOLLOW_TASKBAR_MS, None) == 0 {
             return Err(io::Error::last_os_error());
+        }
+        if let Err(error) = away::register(host) {
+            eprintln!("sysbeat: no telling when the user is away: {error}");
         }
         Ok(host as isize)
     }
@@ -145,12 +172,21 @@ fn create_host() -> io::Result<isize> {
 unsafe extern "system" fn host_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_TIMER | WM_GAUGES => {
-            VIEW.with_borrow_mut(|view| {
-                if let Some(view) = view {
-                    view.refresh();
-                }
-            });
+            let gauges = VIEW.with_borrow_mut(|view| view.as_mut().is_some_and(View::refresh));
+            let away = AWAY.with_borrow(|away| away.as_ref().is_some_and(Away::is_on));
+            // Without gauges there is nothing to keep in place.
+            if !gauges || message == WM_GAUGES {
+                follow_taskbar(hwnd, gauges && !away);
+            }
             0
+        }
+        WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+            // SAFETY: the system sent this message.
+            if let Some((cause, on)) = unsafe { away::cause(message, w, l) } {
+                let away = AWAY.with_borrow(|away| away.as_ref().is_some_and(|a| a.set(cause, on)));
+                follow_taskbar(hwnd, !away);
+            }
+            1
         }
         WM_STOP => {
             if let Some(mut view) = VIEW.take() {
@@ -165,17 +201,31 @@ unsafe extern "system" fn host_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     }
 }
 
+fn follow_taskbar(host: HWND, on: bool) {
+    // SAFETY: `host` is a window of this thread. Without a procedure the timer sends it messages.
+    unsafe {
+        if on {
+            SetTimer(host, FOLLOW_TIMER, FOLLOW_TASKBAR_MS, None);
+        } else {
+            KillTimer(host, FOLLOW_TIMER);
+        }
+    }
+}
+
 /// Never touches `VIEW`: creating, moving and destroying the strip sends messages here while
 /// `VIEW` is borrowed.
 unsafe extern "system" fn strip_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
-        WM_LBUTTONUP => {
+        WM_LBUTTONUP | WM_RBUTTONUP => {
             let mut r = RECT::default();
             // SAFETY: `r` is a valid out pointer.
             unsafe { GetWindowRect(hwnd, &mut r) };
             ON_CLICK.with_borrow(|on_click| {
                 if let Some(on_click) = on_click {
-                    on_click([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+                    // The low word is the pointer's x within the strip, signed.
+                    let x = r.left + i32::from(l as i16);
+                    let bounds = [r.left, r.top, r.right - r.left, r.bottom - r.top];
+                    on_click((message == WM_LBUTTONUP).then_some(x), bounds, scale(hwnd));
                 }
             });
             0
@@ -186,10 +236,17 @@ unsafe extern "system" fn strip_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPA
     }
 }
 
+/// Pixels per point.
+fn scale(hwnd: HWND) -> f32 {
+    // SAFETY: takes any handle; returns 0 for an invalid one.
+    unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0
+}
+
 /// The strip window and what it last drew.
 struct View {
-    renderer: GaugeRenderer,
+    renderer: Arc<GaugeRenderer>,
     gauges: Arc<Mutex<Vec<Gauge>>>,
+    placed: Arc<AtomicBool>,
     window: Option<Embedded>,
     drawn: Option<(Vec<Gauge>, GaugeStyle)>,
     /// Whether the task buttons were narrowed and must be widened again.
@@ -203,40 +260,49 @@ struct Embedded {
 }
 
 impl View {
-    fn new(renderer: GaugeRenderer, gauges: Arc<Mutex<Vec<Gauge>>>) -> Self {
+    fn new(
+        renderer: Arc<GaugeRenderer>,
+        gauges: Arc<Mutex<Vec<Gauge>>>,
+        placed: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             renderer,
             gauges,
+            placed,
             window: None,
             drawn: None,
             narrowed: false,
         }
     }
 
-    fn refresh(&mut self) {
+    /// Returns whether there are any gauges.
+    fn refresh(&mut self) -> bool {
         let gauges = self
             .gauges
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let Some(taskbar) = Taskbar::find() else {
-            self.remove();
-            return;
+        let any = !gauges.is_empty();
+        let taskbar = any.then(Taskbar::find).flatten();
+        let placed = match taskbar {
+            Some(taskbar) => self
+                .draw(&taskbar, gauges)
+                .inspect_err(|error| eprintln!("sysbeat: taskbar strip: {error}"))
+                .is_ok(),
+            None => {
+                self.remove();
+                false
+            }
         };
-        if gauges.is_empty() {
-            return;
-        }
-        if let Err(error) = self.draw(&taskbar, gauges) {
-            eprintln!("sysbeat: taskbar strip: {error}");
-        }
+        self.placed.store(placed, Ordering::Relaxed);
+        any
     }
 
     fn draw(&mut self, taskbar: &Taskbar, gauges: Vec<Gauge>) -> io::Result<()> {
         let hwnd = self.embed(taskbar)?;
         let style = GaugeStyle {
             height: height(&taskbar.client) as u32,
-            // SAFETY: takes any handle; returns 0 for an invalid one.
-            scale: unsafe { GetDpiForWindow(taskbar.hwnd) }.max(96) as f32 / 96.0,
+            scale: scale(taskbar.hwnd),
             ink: if is_light() { [0; 3] } else { [255; 3] },
         };
         let current = (gauges, style);
@@ -247,7 +313,12 @@ impl View {
             size = [image.width as i32, image.height as i32];
             self.drawn = Some(current);
         }
-        self.place(taskbar, size)
+        let placed = self.place(taskbar, size);
+        if placed.is_err() {
+            // The next try must know the size again.
+            self.drawn = None;
+        }
+        placed
     }
 
     /// The strip window under the current taskbar, replacing one that died with Explorer.

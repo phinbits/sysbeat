@@ -89,7 +89,9 @@ mod source {
         }
 
         fn engines(&mut self) -> io::Result<Vec<(String, f64)>> {
-            loop {
+            // Engines come and go, so the room they need may grow between two calls.
+            const TRIES: usize = 6;
+            for _ in 0..TRIES {
                 let mut bytes = (self.buffer.len() * 8) as u32;
                 let mut count = 0;
                 let items = self
@@ -107,7 +109,11 @@ mod source {
                     )
                 };
                 match status {
-                    PDH_MORE_DATA => self.buffer = vec![0; (bytes as usize).div_ceil(8)],
+                    // Windows only says how much it needs when asked without a buffer.
+                    PDH_MORE_DATA if self.buffer.is_empty() => {
+                        self.buffer = vec![0; (bytes as usize).div_ceil(8)];
+                    }
+                    PDH_MORE_DATA => self.buffer.clear(),
                     0 if count > 0 && !self.buffer.is_empty() => {
                         // SAFETY: PDH filled `count` items, whose names lie in the same buffer.
                         let items = unsafe { std::slice::from_raw_parts(items, count as usize) };
@@ -118,6 +124,7 @@ mod source {
                     failed => return Err(error(failed)),
                 }
             }
+            Err(error(PDH_MORE_DATA))
         }
     }
 

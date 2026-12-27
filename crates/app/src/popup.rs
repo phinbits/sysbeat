@@ -1,22 +1,28 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use rune::prefs::Prefs;
-use rune::tok::{self, Theme, radius, space, type_};
-use rune::{AppHandle, Color, Cx, El, Key, KeyEvent, Tx, col, row, spacer, text};
-use sysbeat_core::{History, Sample};
+use rune::tok::{self, Theme, radius};
+use rune::{AppHandle, Color, Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col};
+use sysbeat_core::Module;
 
-use crate::controls::button;
+use crate::facts::{Facts, Watch};
 use crate::login::{self, Login};
-use crate::monitor::Monitor;
-use crate::settings::{HISTORY_WINDOW, Settings};
-use crate::{settings_page, stats};
+use crate::monitor::{Data, Monitor, View};
+use crate::profiles::{Pick, Profiles, When, Who};
+use crate::profiles_page::Ending;
+use crate::reorder::Lifted;
+use crate::settings::{Place, Settings};
+use crate::{bars_page, catalog, options_page, panel, profiles_page, settings_page, stats, top};
 
 /// Rounded corners need a transparent window, and off macOS Rune draws those on the GPU only.
 pub const ROUNDED: bool = cfg!(target_os = "macos");
 
-pub const WIDTH: f32 = 288.0;
-pub const CONTENT_WIDTH: f32 = WIDTH - 2.0 * space::S3;
-const FOOTER: f32 = 24.0;
+pub const WIDTH: f32 = 280.0;
+pub const CONTENT_WIDTH: f32 = WIDTH - 2.0 * EDGE;
+pub const EDGE: f32 = 10.0;
+const TOP_GAP: f32 = 6.0;
+
+pub const BODY: TextStyle = TextStyle::new(12.0, 400.0);
 
 /// Clicking the tray icon while the popup is open first takes its focus, which closes it, and
 /// only then reports the click. A click this soon after closing means "close", not "reopen".
@@ -24,68 +30,336 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
-    Stats,
-    Settings,
+    Overview,
+    /// One module, with details.
+    Module(Module),
+    Settings(Who),
+    /// One module's settings.
+    Options(Module, Who),
+    /// How the bars of all gauges look.
+    Bars(Who),
+    Profiles,
+    Profile(u64),
+}
+
+impl Page {
+    /// The profile it is about.
+    fn profile(self) -> Who {
+        match self {
+            Self::Settings(who) | Self::Options(_, who) | Self::Bars(who) => who,
+            Self::Profile(id) => Some(id),
+            Self::Overview | Self::Module(_) | Self::Profiles => None,
+        }
+    }
 }
 
 pub struct Popup {
-    pub history: History,
+    /// Those in use.
     pub settings: Settings,
+    pub profiles: Profiles,
+    /// Whose settings are in use.
+    pub active: Who,
+    /// The name being typed for a profile.
+    pub name: TextEdit,
+    pub confirming: Option<Ending>,
+    /// The menu bar or taskbar has no room for the gauges.
+    pub no_room: bool,
     pub login: Login,
     pub save_error: Option<String>,
+    pub alert_note: Option<String>,
+    pub plugin_note: Option<String>,
+    pub lifted: Option<Lifted>,
     pub handle: AppHandle<Popup>,
     page: Page,
+    /// The pages that led to this one.
+    trail: Vec<Page>,
+    /// Of the modules shown since the popup opened.
+    data: HashMap<Module, Data>,
+    /// Of any other.
+    unknown: Data,
     monitor: Monitor,
-    prefs: Prefs,
+    /// What the profiles need to know, and what is known of it.
+    facts: (Watch, Facts),
     closed_at: Option<Instant>,
+    on_reopen: Option<Box<dyn Fn() + Send>>,
+    on_quit: Option<Box<dyn Fn() + Send>>,
 }
 
 #[derive(Clone, Copy)]
 pub struct Paint {
     pub theme: Theme,
     pub accent: Color,
+    /// Beside the accent, which is download.
+    pub upload: Color,
 }
 
 impl Popup {
-    pub fn new(monitor: Monitor, prefs: Prefs, handle: AppHandle<Popup>) -> Self {
-        Self {
-            history: monitor.history(),
-            settings: monitor.settings(),
+    pub fn new(monitor: Monitor, profiles: Profiles, handle: AppHandle<Popup>) -> Self {
+        let mut popup = Self {
+            settings: profiles.normal.clone(),
+            profiles,
+            active: None,
+            name: TextEdit::new(""),
+            confirming: None,
+            no_room: false,
             login: Login::default(),
             save_error: None,
+            alert_note: None,
+            plugin_note: None,
+            lifted: None,
             handle,
-            page: Page::Stats,
+            page: Page::Overview,
+            trail: Vec::new(),
+            data: HashMap::new(),
+            unknown: Data::new(0),
             monitor,
-            prefs,
+            facts: Default::default(),
             closed_at: None,
+            on_reopen: None,
+            on_quit: None,
+        };
+        popup.apply();
+        popup
+    }
+
+    /// What to do when the app is opened while it runs.
+    pub fn on_reopen(&mut self, reopen: impl Fn() + Send + 'static) {
+        self.on_reopen = Some(Box::new(reopen));
+    }
+
+    /// What to do before the app ends.
+    pub fn on_quit(&mut self, before: impl Fn() + Send + 'static) {
+        self.on_quit = Some(Box::new(before));
+    }
+
+    pub fn quit(&mut self) {
+        self.before_quit();
+        self.handle.quit();
+    }
+
+    /// Also when it is the system that ends the app.
+    pub fn before_quit(&mut self) {
+        if let Some(before) = self.on_quit.take() {
+            before();
         }
     }
 
-    pub fn refresh(&mut self) {
-        self.history = self.monitor.history();
+    /// Returns whether anything is new.
+    pub fn refresh(&mut self) -> bool {
+        let mut any = false;
+        for (module, data) in self.monitor.viewed() {
+            if self.data.get(&module) != Some(&data) {
+                self.data.insert(module, data);
+                any = true;
+            }
+        }
+        any
     }
 
+    pub fn data(&self, module: Module) -> &Data {
+        self.data.get(&module).unwrap_or(&self.unknown)
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Where a click on `module` leads.
+    pub fn page_of(&self, module: Option<Module>) -> Page {
+        let module = module.filter(|m| self.settings.choice(*m).panel);
+        module.map_or(Page::Overview, Page::Module)
+    }
+
+    /// Opens a page from outside the popup, so there is none to go back to.
     pub fn show(&mut self, page: Page) {
+        self.trail.clear();
+        self.data.clear();
+        self.enter(page);
+    }
+
+    pub fn go(&mut self, page: Page) {
+        self.trail.push(self.page);
+        self.enter(page);
+    }
+
+    /// Where `back` leads.
+    pub fn previous(&self) -> Page {
+        self.trail.last().copied().unwrap_or(Page::Overview)
+    }
+
+    pub fn back(&mut self) {
+        let page = self.previous();
+        self.trail.pop();
+        self.enter(page);
+    }
+
+    fn enter(&mut self, page: Page) {
         self.page = page;
-        if page == Page::Settings {
-            login::refresh(&mut self.login, &self.handle);
+        self.lifted = None;
+        self.confirming = None;
+        self.alert_note = None;
+        self.monitor.look(match page {
+            Page::Overview => View::Overview,
+            Page::Module(module) => View::Panel(module),
+            _ => View::Nothing,
+        });
+        self.refresh();
+        match page {
+            Page::Settings(_) => {
+                login::refresh(&mut self.login, &self.handle);
+                self.find_plugins();
+            }
+            Page::Profile(id) => self.name = TextEdit::new(self.profiles.name(Some(id))),
+            _ => {}
         }
+    }
+
+    /// Plugins may have come, gone or changed since the last look.
+    fn find_plugins(&mut self) {
+        if catalog::plugin_folder(&self.profiles.prefs).is_none() {
+            return;
+        }
+        let found = catalog::find(&self.profiles.prefs);
+        self.plugin_note = found.problems.into_iter().next();
+        let known = &self.settings.modules;
+        let same = |m: &Module| known.iter().any(|c| c.module == *m);
+        if found.modules.len() != known.len() || !found.modules.iter().all(same) {
+            self.profiles.normal = Settings::load(&self.profiles.prefs, &found.modules);
+            self.apply();
+        }
+    }
+
+    pub fn open_plugins(&mut self) {
+        let Some(folder) = catalog::plugin_folder(&self.profiles.prefs) else {
+            return;
+        };
+        let made = std::fs::create_dir_all(&folder).map_err(|e| e.to_string());
+        let opened = made.and_then(|()| rune::open_path(&folder).map_err(|e| e.to_string()));
+        self.plugin_note = opened.err().map(|e| format!("Can't open the folder: {e}"));
+    }
+
+    /// Whose settings the page shows. Those in use, on a page that isn't about settings.
+    pub fn who(&self) -> Who {
+        match self.page {
+            Page::Settings(who) | Page::Options(_, who) | Page::Bars(who) => who,
+            _ => self.active,
+        }
+    }
+
+    /// The settings the page is about.
+    pub fn edited(&self) -> Settings {
+        self.profiles.settings(self.who())
     }
 
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.settings);
-        self.monitor.apply(self.settings.clone());
-        let saved = self.settings.save(&mut self.prefs);
-        self.save_error = saved.err().map(|e| format!("Not saved: {e}"));
-        // A new interval emptied the history. The latest sample still says what this machine has.
-        if self.monitor.history().latest().is_some() {
-            self.refresh();
-        }
+        self.profiles.change(self.who(), change);
+        self.save();
     }
 
-    /// Replaces the history with fixed samples, for snapshots.
-    pub fn fill(&mut self, samples: impl Iterator<Item = Sample>) {
-        samples.for_each(|sample| self.history.push(sample));
+    /// Remembers where the floating widget was dragged to.
+    pub fn place_widget(&mut self, position: (i32, i32)) {
+        self.profiles.normal.widget = Some(position);
+        self.save();
+    }
+
+    pub fn pick(&mut self, pick: Pick) {
+        self.profiles.pick = pick;
+        self.save();
+    }
+
+    pub fn add_profile(&mut self) {
+        let id = self.profiles.add();
+        self.save();
+        self.go(Page::Profile(id));
+    }
+
+    pub fn move_profile(&mut self, from: usize, to: usize) {
+        let profile = self.profiles.list.remove(from);
+        self.profiles.list.insert(to, profile);
+        self.save();
+    }
+
+    pub fn set_when(&mut self, who: Who, when: When) {
+        self.profiles.set_when(who, when);
+        self.name = TextEdit::new(self.profiles.name(who));
+        self.save();
+    }
+
+    /// Takes the name typed so far.
+    pub fn rename(&mut self, who: Who) {
+        self.profiles.rename(who, &self.name.text);
+        self.save();
+    }
+
+    /// The first press only asks for a second.
+    pub fn end(&mut self, id: u64, ending: Ending) {
+        if self.confirming != Some(ending) {
+            self.confirming = Some(ending);
+            return;
+        }
+        self.confirming = None;
+        match ending {
+            Ending::Reset => self.profiles.reset(Some(id)),
+            Ending::Delete => {
+                self.profiles.remove(Some(id));
+                self.trail.retain(|page| page.profile() != Some(id));
+                self.back();
+            }
+        }
+        self.save();
+    }
+
+    /// What the conditions of profiles depend on has changed.
+    pub fn learn(&mut self, facts: Facts) {
+        self.facts.1 = facts;
+        self.apply();
+    }
+
+    fn save(&mut self) {
+        let saved = self.profiles.save();
+        self.save_error = saved.err().map(|e| format!("Not saved: {e}"));
+        self.apply();
+    }
+
+    /// Puts the settings of the active profile to use.
+    fn apply(&mut self) {
+        let watch = self.profiles.watch();
+        if watch != self.facts.0 {
+            self.facts = (watch, Facts::read(watch));
+        }
+        self.monitor.watch(self.facts);
+        self.active = self.profiles.active(self.facts.1);
+        let settings = self.profiles.settings(self.active);
+        if settings != self.settings || settings != self.monitor.settings() {
+            self.settings = settings;
+            self.monitor.apply(self.settings.clone());
+        }
+        self.refresh();
+    }
+
+    /// Why the gauges aren't where they should be, and what helps.
+    pub fn room_warning(&self) -> Option<[&'static str; 2]> {
+        let why = match self.settings.place {
+            Place::Auto if cfg!(windows) => "No room on the taskbar: the gauges float.",
+            Place::Auto => "No room in the menu bar: the gauges float.",
+            Place::Bar if cfg!(windows) => "No room on the taskbar for the gauges.",
+            Place::Bar => "No room in the menu bar for the gauges.",
+            Place::Floating => return None,
+        };
+        let help = "Turn some off or show fewer parts of them.";
+        self.no_room.then_some([why, help])
+    }
+
+    /// Shows fixed data, for snapshots.
+    pub fn fill(&mut self, module: Module, data: Data) {
+        self.data.insert(module, data);
+    }
+
+    /// Nobody is looking any more.
+    pub fn closed(&mut self) {
+        self.monitor.look(View::Nothing);
+        self.lifted = None;
+        self.closed_at = Some(Instant::now());
     }
 
     pub fn just_closed(&self) -> bool {
@@ -95,14 +369,15 @@ impl Popup {
     /// The laid-out height, needed to place the window before it opens.
     pub fn height(&self) -> f32 {
         let page = match self.page {
-            Page::Stats => {
-                let heights = stats::modules(&self.history).map(stats::height);
-                let (sum, count) = heights.fold((0.0, 0), |(sum, n), h| (sum + h, n + 1));
-                sum + space::S3 * (count - 1) as f32
-            }
-            Page::Settings => settings_page::height(self),
+            Page::Overview => stats::page_height(self),
+            Page::Module(module) => panel::height(self, module),
+            Page::Settings(_) => settings_page::height(self),
+            Page::Options(module, _) => options_page::height(module),
+            Page::Bars(_) => bars_page::height(self),
+            Page::Profiles => profiles_page::list_height(self),
+            Page::Profile(id) => profiles_page::height(self, id),
         };
-        2.0 * space::S3 + page + space::S3 + FOOTER
+        2.0 * EDGE + top::HEIGHT + TOP_GAP + page
     }
 }
 
@@ -110,6 +385,13 @@ pub fn on_focus(popup: &mut Popup, focused: bool, tx: &mut Tx) {
     if !focused {
         close(popup, tx);
     }
+}
+
+pub fn on_reopen(popup: &mut Popup, _any_visible: bool, _: &mut Tx) -> bool {
+    if let Some(reopen) = &popup.on_reopen {
+        reopen();
+    }
+    true
 }
 
 pub fn on_key(popup: &mut Popup, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -121,7 +403,7 @@ pub fn on_key(popup: &mut Popup, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn close(popup: &mut Popup, tx: &mut Tx) {
-    popup.closed_at = Some(Instant::now());
+    popup.closed();
     tx.close_window();
 }
 
@@ -131,115 +413,28 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
     let paint = Paint {
         theme,
         accent: tok::accent(0, dark),
+        upload: tok::accent(2, dark),
     };
-    let frame = col()
+    let page = match popup.page {
+        Page::Overview => stats::page(popup, paint),
+        Page::Module(module) => panel::view(popup, module, paint),
+        Page::Settings(_) => settings_page::view(popup, paint),
+        Page::Options(module, _) => options_page::view(popup, module, paint),
+        Page::Bars(_) => bars_page::view(popup, paint),
+        Page::Profiles => profiles_page::list(popup, paint),
+        Page::Profile(id) => profiles_page::one(popup, id, paint),
+    };
+    col()
         .key("popup")
         .w_full()
-        .px(space::S3)
-        .py(space::S3)
-        .gap(space::S3)
+        .padding(EDGE)
+        .gap(TOP_GAP)
         .radius(if ROUNDED { radius::LG } else { 0.0 })
         .fill(theme.card)
-        .border(1.0, theme.card_border);
-    match popup.page {
-        Page::Stats => stats::modules(&popup.history)
-            .fold(frame, |frame, module| {
-                frame.child(stats::section(module, &popup.history, paint))
-            })
-            .child(footer(
-                span_caption(),
-                button("Settings", paint, |popup| popup.show(Page::Settings)),
-                theme,
-            )),
-        Page::Settings => frame.child(settings_page::view(popup, paint)).child(footer(
-            String::new(),
-            button("Done", paint, |popup| popup.show(Page::Stats)),
-            theme,
-        )),
-    }
-}
-
-fn footer(caption: String, button: El, theme: Theme) -> El {
-    row()
-        .key("footer")
-        .w_full()
-        .h(FOOTER)
-        .center_y()
-        .child(text(caption).font(type_::BODY).color(theme.text_secondary))
-        .child(spacer())
-        .child(button)
-}
-
-fn span_caption() -> String {
-    format!("Last {} minutes", HISTORY_WINDOW.as_secs() / 60)
+        .border(1.0, theme.card_border)
+        .child(top::view(popup, paint))
+        .child(col().key("page").w_full().child(page))
 }
 
 #[cfg(test)]
-mod tests {
-    use rune::{Env, Runtime};
-    use sysbeat_core::Module;
-
-    use super::*;
-    use crate::{popup_app, scenes};
-
-    fn runtime(scene: &str) -> Runtime<Popup> {
-        let monitor = Monitor::new(Settings::default());
-        let handle = popup_app(monitor.clone(), Prefs::memory()).handle();
-        let mut popup = Popup::new(monitor, Prefs::memory(), handle);
-        let scene = scenes::ALL.iter().find(|(name, _)| *name == scene);
-        scene.unwrap().1(&mut popup);
-        let env = Env {
-            system_dark: true,
-            scale: 2.0,
-        };
-        let mut runtime = Runtime::new(popup, view, (WIDTH, 900.0), env);
-        runtime.frame(0.0);
-        runtime
-    }
-
-    fn press(runtime: &mut Runtime<Popup>, key: &str) {
-        let (x, y) = runtime.find(key).unwrap();
-        runtime.pointer_down(x, y);
-        runtime.pointer_up(x, y);
-        runtime.frame(1.0 / 60.0);
-    }
-
-    #[test]
-    fn the_window_is_placed_by_the_height_it_will_have() {
-        for scene in ["busy", "no-battery", "settings"] {
-            let runtime = runtime(scene);
-            let footer = runtime.presented("footer").unwrap().0;
-            let bottom = footer[1] + footer[3] + space::S3;
-            assert_eq!(bottom, runtime.state.height(), "{scene}");
-        }
-    }
-
-    #[test]
-    fn switches_change_what_the_menu_bar_shows() {
-        let mut runtime = runtime("settings");
-        press(&mut runtime, "network");
-        press(&mut runtime, "disk");
-        let expected = [Module::Cpu, Module::Memory, Module::Disk];
-        assert_eq!(runtime.state.monitor.settings().shown, expected);
-        assert_eq!(Settings::load(&runtime.state.prefs).shown, expected);
-    }
-
-    #[test]
-    fn the_last_module_cannot_be_switched_off() {
-        let mut runtime = runtime("settings");
-        for module in ["cpu", "memory", "network", "network"] {
-            press(&mut runtime, module);
-        }
-        assert_eq!(runtime.state.settings.shown, [Module::Network]);
-    }
-
-    #[test]
-    fn the_interval_and_pages_answer_to_presses() {
-        let mut runtime = runtime("busy");
-        press(&mut runtime, "Settings");
-        press(&mut runtime, "5 s");
-        assert_eq!(runtime.state.settings.interval, Duration::from_secs(5));
-        press(&mut runtime, "Done");
-        assert_eq!(runtime.state.page, Page::Stats);
-    }
-}
+mod tests;

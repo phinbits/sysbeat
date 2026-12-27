@@ -4,96 +4,181 @@ use std::time::Duration;
 
 use rune::tok::{radius, space, type_};
 use rune::{El, col, row, spacer, text};
-use sysbeat_core::Module;
 
-use crate::controls::{ROW, Switch, segment, switch_row};
-use crate::popup::{Paint, Popup};
-use crate::settings::INTERVALS;
-use crate::{login, stats};
+use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch, switch_row};
+use crate::popup::{BODY, Page, Paint, Popup};
+use crate::reorder::{self, Item};
+use crate::settings::{Choice, INTERVALS, Place};
+use crate::{bars_page, icons, login};
 
-const TITLE: f32 = 18.0;
-const SECTION: f32 = 24.0;
-const BAR: &str = if cfg!(windows) { "taskbar" } else { "menu bar" };
+/// A line that explains what is below it.
+pub const HINT: f32 = 24.0;
+pub const WARNING: f32 = 32.0;
 
 pub fn height(popup: &Popup) -> f32 {
-    TITLE + SECTION + ROW * (stats::modules(&popup.history).count() + 2) as f32
+    let warning = if popup.room_warning().is_some() {
+        WARNING
+    } else {
+        0.0
+    };
+    HINT + ROW * (popup.settings.modules.len() + 7) as f32 + warning
 }
 
 pub fn view(popup: &Popup, paint: Paint) -> El {
-    let theme = paint.theme;
-    let quiet = |s: String| text(s).font(type_::LABEL).color(theme.text_secondary);
+    let settings = popup.edited();
+    let choices = &settings.modules;
     let mut page = col()
         .key("settings")
         .w_full()
-        .child(
-            row()
-                .h(TITLE)
-                .center_y()
-                .child(text("Settings").font(type_::TITLE).color(theme.text)),
-        )
-        .child(
-            row()
-                .h(SECTION)
-                .center_y()
-                .child(quiet(format!("Show in the {BAR} (at least one)"))),
-        );
-    let available: Vec<Module> = stats::modules(&popup.history).collect();
-    let is_on = |m: &Module| popup.settings.shown.contains(m);
-    let on_count = available.iter().filter(|m| is_on(m)).count();
-    for module in available {
-        let on = is_on(&module);
-        let switch = Switch {
-            key: module.key(),
-            label: module.name(),
-            on,
-            enabled: !on || on_count > 1,
-        };
-        page = page.child(switch_row(switch, paint, move |popup| {
-            popup.change(|settings| settings.toggle(module));
-        }));
+        .child(profile_row(popup, paint))
+        .child(hint(
+            "Only what is on is ever read. Drag to reorder.",
+            paint,
+        ));
+    for i in 0..choices.len() {
+        page = page.child(module_row(popup, (choices, i), paint));
     }
-    page = page
-        .child(interval_row(popup, paint))
-        .child(login_row(popup, paint));
-    let notes = [&popup.login.note, &popup.save_error];
-    for (i, note) in notes.into_iter().enumerate() {
-        if let Some(note) = note {
-            page = page.child(quiet(note.clone()).key(format!("note{i}")).w_full().wrap());
-        }
-    }
-    page
+    let intervals = Choices {
+        label: "Update every",
+        options: INTERVALS
+            .map(|s| (format!("{s} s"), Duration::from_secs(s)))
+            .to_vec(),
+        selected: settings.interval,
+    };
+    let places = Choices {
+        label: "Show gauges",
+        options: Place::ALL.map(|p| (p.name().to_owned(), p)).to_vec(),
+        selected: settings.place,
+    };
+    page.child(choice_row(places, paint, |popup, place| {
+        popup.change(|settings| settings.place = place);
+    }))
+    .children(popup.room_warning().map(|lines| warning(lines, paint)))
+    .child(link_row(
+        ("Bars", bars_page::summary(&settings)),
+        paint,
+        |popup| popup.go(Page::Bars(popup.who())),
+    ))
+    .child(choice_row(intervals, paint, |popup, interval| {
+        popup.change(|settings| settings.interval = interval);
+    }))
+    .child(login_row(popup, paint))
+    .child(plugins_row(paint))
+    .child(
+        row()
+            .h(ROW)
+            .center_y()
+            .child(button("Quit Sysbeat", paint, Popup::quit).ml(-space::S2)),
+    )
+    .children(notes(
+        [&popup.login.note, &popup.plugin_note, &popup.save_error],
+        paint,
+    ))
 }
 
-fn interval_row(popup: &Popup, paint: Paint) -> El {
+/// Whose settings these are, which leads to the other ones.
+fn profile_row(popup: &Popup, paint: Paint) -> El {
+    let who = popup.who();
+    let name = popup.profiles.name(who);
+    let state = if who == popup.active {
+        name.to_owned()
+    } else {
+        format!("{name} (not in use)")
+    };
+    link_row(("Profile", state), paint, |popup| popup.go(Page::Profiles))
+}
+
+pub fn hint(hint: &'static str, paint: Paint) -> El {
+    let hint = text(hint).font(type_::LABEL);
+    let hint = hint.color(paint.theme.text_secondary);
+    row().h(HINT).center_y().child(hint)
+}
+
+/// Two lines of a fixed height, as the popup is placed by what it will show.
+pub fn warning(lines: [&'static str; 2], paint: Paint) -> El {
+    let lines = lines.map(|line| {
+        let line = text(line).font(type_::LABEL.lh(WARNING / 2.0));
+        line.color(paint.theme.text_secondary)
+    });
+    col().key("warning").w_full().h(WARNING).children(lines)
+}
+
+/// What went wrong, if anything.
+pub fn notes<'a>(
+    notes: impl IntoIterator<Item = &'a Option<String>>,
+    paint: Paint,
+) -> impl Iterator<Item = El> {
+    let color = paint.theme.text_secondary;
+    let notes = notes.into_iter().flatten().cloned().enumerate();
+    let notes: Vec<El> = notes
+        .map(|(i, note)| {
+            let note = text(note).font(type_::LABEL).color(color);
+            note.key(format!("note{i}")).w_full().wrap()
+        })
+        .collect();
+    notes.into_iter()
+}
+
+/// A handle to drag, the name, which opens the module's options, and the switch.
+fn module_row(popup: &Popup, (choices, i): (&[Choice], usize), paint: Paint) -> El {
     let theme = paint.theme;
-    let mut choices = row()
-        .role("segmented")
-        .label("Update every")
-        .padding(2.0)
-        .radius(radius::MD)
-        .fill(theme.control_track);
-    for seconds in INTERVALS {
-        let interval = Duration::from_secs(seconds);
-        let selected = popup.settings.interval == interval;
-        let choice = segment(format!("{seconds} s"), selected, paint);
-        choices = choices.child(choice.on_press(move |popup: &mut Popup| {
-            popup.change(|settings| settings.interval = interval);
-        }));
-    }
-    row()
+    let choice = choices[i];
+    let module = choice.module;
+    let name = row()
+        .key(module.key)
+        .role("button")
+        .label(format!("{} options", module.name))
+        .focusable(true)
+        .h(ROW)
+        .grow(1.0)
+        .center_y()
+        .gap(space::S1)
+        .radius(radius::SM)
+        .hover(theme.hover)
+        .press(theme.press)
+        .on_press(move |popup: &mut Popup| popup.go(Page::Options(module, popup.who())))
+        .child(icons::of(module, paint))
+        .child(text(module.name).font(BODY).color(theme.text))
+        .child(text("›").font(BODY).color(theme.text_secondary));
+    let enabled = Switch {
+        key: format!("enable-{}", module.key),
+        label: module.name.to_owned(),
+        on: choice.enabled,
+        enabled: true,
+    };
+    let item = Item {
+        key: module.key,
+        name: module.name,
+        index: i,
+        count: choices.len(),
+        moved: |popup, from, to| {
+            popup.change(|settings| {
+                let [from, to] = [from, to].map(|i| settings.modules[i].module);
+                settings.move_to(from, to);
+            });
+        },
+    };
+    let line = row()
+        .key(format!("row-{}", module.key))
         .w_full()
         .h(ROW)
-        .gap(space::S2)
         .center_y()
-        .child(text("Update every").font(type_::BODY).color(theme.text))
-        .child(spacer())
-        .child(choices)
+        .child(reorder::handle(item, paint))
+        .child(name)
+        .child(switch(enabled, paint, move |popup| {
+            if module.command.is_some() && !choice.enabled {
+                // Its page has the same switch, beside what turning it on lets run.
+                return popup.go(Page::Options(module, popup.who()));
+            }
+            popup.change(|settings| settings.set(module, |c| c.enabled = !c.enabled));
+        }));
+    reorder::place(line, (item, popup.lifted), paint)
 }
 
 fn login_row(popup: &Popup, paint: Paint) -> El {
     let switch = Switch {
-        key: "login",
-        label: "Launch at login",
+        key: "login".into(),
+        label: "Launch at login".into(),
         on: popup.login.on,
         enabled: true,
     };
@@ -101,4 +186,15 @@ fn login_row(popup: &Popup, paint: Paint) -> El {
         let on = !popup.login.on;
         login::set(&mut popup.login, &popup.handle, on);
     })
+}
+
+/// Opens the folder that plugins go into.
+fn plugins_row(paint: Paint) -> El {
+    row()
+        .w_full()
+        .h(ROW)
+        .center_y()
+        .child(text("Plugins").font(BODY).color(paint.theme.text))
+        .child(spacer())
+        .child(button("Open folder", paint, Popup::open_plugins).mr(-space::S2))
 }

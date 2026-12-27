@@ -3,6 +3,9 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::MapWindowPoints;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::UI::Shell::{
+    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetClientRect, GetWindowRect, IsWindowVisible, MoveWindow,
 };
@@ -50,6 +53,18 @@ impl Taskbar {
             unsafe { MoveWindow(hwnd, rect.left, rect.top, width, height(&rect), 1) };
         }
     }
+}
+
+/// Whether an app fills the screen, such as a game, a video or a presentation.
+pub fn full_screen_app() -> bool {
+    let mut state = 0;
+    // SAFETY: `state` is a valid out pointer.
+    let status = unsafe { SHQueryUserNotificationState(&mut state) };
+    status >= 0
+        && matches!(
+            state,
+            QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN
+        )
 }
 
 /// Whether the taskbar is light. A missing value means dark, as on older builds.

@@ -6,15 +6,15 @@ publish.workspace = true
 
 [dependencies]
 ab_glyph = "0.2"
-sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"] }
 
-# Windows reads these two itself: sysinfo adds up unlike GPU engines there, and doesn't say which
-# network adapters are hardware.
+# Windows reads this itself: sysinfo adds up unlike GPU engines there.
 [target.'cfg(not(windows))'.dependencies]
-sysinfo = { version = "0.40", default-features = false, features = ["gpu", "network"] }
+sysinfo = { version = "0.40", default-features = false, features = ["gpu"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"] }
+libc = "0.2"
 objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc", "ps"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -24,4 +24,5 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_System_Performance",
     "Win32_System_Power",
+    "Win32_System_ProcessStatus",
 ] }

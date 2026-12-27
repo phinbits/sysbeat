@@ -7,7 +7,9 @@ cargo build --release -p sysbeat
 version=$(cargo pkgid -p sysbeat | sed 's/.*[#@]//')
 app=target/release/Sysbeat.app
 mkdir -p "$app/Contents/MacOS"
-cp target/release/sysbeat "$app/Contents/MacOS/sysbeat"
+# As a new file: macOS ends a running copy whose program changes under it.
+cp target/release/sysbeat "$app/Contents/MacOS/sysbeat.new"
+mv -f "$app/Contents/MacOS/sysbeat.new" "$app/Contents/MacOS/sysbeat"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

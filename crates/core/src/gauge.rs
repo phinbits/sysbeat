@@ -1,311 +1,439 @@
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
+use crate::{ARROWS, DASH, Flags, History, Module, PER_SECOND, Part, Reading, Unit, format};
 
-use crate::font::{FontError, system_font};
-use crate::{Traffic, format};
+// Widths in points.
+const LABEL_WIDTH: f32 = 20.0;
+pub(crate) const ARROW_WIDTH: f32 = 9.0;
+const PER_SECOND_WIDTH: f32 = 8.0;
+const LOOK_GAP: f32 = 3.0;
+pub(crate) const COLUMN_WIDTH: f32 = 2.0;
+const GAUGE_GAP: f32 = 7.0;
+/// Between bars without text, which belong together.
+const LONE_BAR_GAP: f32 = 3.0;
+const SHARED_GAP: f32 = 2.0;
+/// Around the bars in a shared box.
+pub(crate) const BOX_INSET: f32 = 2.0;
+pub(crate) const EDGE: f32 = 1.0;
+/// Readings in a gauge's chart.
+pub(crate) const COLUMNS: usize = 14;
+/// How finely bars are drawn. A change too small to see isn't worth a redraw.
+pub(crate) const STEPS: u8 = 32;
 
-// Layout in points, for a 22 pt tall content box (the macOS menu bar height).
-const CONTENT_HEIGHT: f32 = 22.0;
-const TEXT_WIDTH: f32 = 30.0;
-const TEXT_GAP: f32 = 4.0;
-const BAR_WIDTH: f32 = 5.0;
-const BAR_INSET: f32 = 3.0;
-const GAUGE_GAP: f32 = 9.0;
-const EDGE: f32 = 3.0;
-const LABEL_SIZE: f32 = 9.0;
-const LABEL_BASELINE: f32 = 9.5;
-const VALUE_SIZE: f32 = 12.0;
-const VALUE_BASELINE: f32 = 19.0;
-const RATE_WIDTH: f32 = 60.0;
-const RATE_SIZE: f32 = 10.0;
-const RATE_BASELINES: [f32; 2] = [9.5, 19.5];
-const ARROWS: [&str; 2] = ["↑", "↓"];
-const TRACK_ALPHA: u8 = 80;
-const DASH: &str = "–";
-
+/// A gauge as displayed, so two that look the same are equal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gauge {
-    pub label: &'static str,
-    pub reading: Reading,
+    pub module: Module,
+    pub(crate) label: bool,
+    pub(crate) text: Text,
+    pub(crate) bar: Option<Bars>,
+    pub(crate) corners: Corners,
+    /// In `STEPS`. `None` when unknown, and always for rates.
+    pub(crate) level: Option<u8>,
+    /// Column heights in `STEPS`, oldest first.
+    pub(crate) chart: Option<[u8; COLUMNS]>,
 }
 
-/// A value as displayed, so two that look the same are equal. `None` shows as a dash.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Reading {
-    Percent(Option<u8>),
-    /// Upload, download.
-    Traffic(Option<[String; 2]>),
+pub(crate) enum Text {
+    Nothing,
+    Value(String),
+    /// Upload over download.
+    Rates {
+        rows: [String; 2],
+        arrows: bool,
+        per_second: bool,
+    },
+}
+
+/// What the user chose for a gauge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub parts: Flags,
+    pub toggles: Flags,
+    pub bars: Bars,
+}
+
+/// How the bars of all gauges look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bars {
+    pub width: BarWidth,
+    pub backing: Backing,
+    pub corners: Corners,
+}
+
+/// Of the boxes. The keys name them in the settings file, so they must not change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Corners {
+    Square,
+    #[default]
+    Rounded,
+}
+
+impl Corners {
+    pub const ALL: [Self; 2] = [Self::Square, Self::Rounded];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Square => "square",
+            Self::Rounded => "rounded",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Square => "Square",
+            Self::Rounded => "Rounded",
+        }
+    }
+
+    /// The radius for a box this wide. A thin one gets less, or it would look like a pill.
+    pub(crate) fn radius(self, width: f32) -> f32 {
+        match self {
+            Self::Square => 0.0,
+            Self::Rounded => (width / 3.0).min(3.0),
+        }
+    }
+}
+
+/// The keys name them in the settings file, so they must not change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarWidth {
+    Thin,
+    #[default]
+    Medium,
+    Wide,
+}
+
+impl BarWidth {
+    pub const ALL: [Self; 3] = [Self::Thin, Self::Medium, Self::Wide];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Thin => "thin",
+            Self::Medium => "medium",
+            Self::Wide => "wide",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Thin => "Thin",
+            Self::Medium => "Medium",
+            Self::Wide => "Wide",
+        }
+    }
+
+    fn points(self) -> f32 {
+        match self {
+            Self::Thin => 3.0,
+            Self::Medium => 5.0,
+            Self::Wide => 8.0,
+        }
+    }
+}
+
+/// What is behind the bars. The keys name them in the settings file, so they must not change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backing {
+    Nothing,
+    /// Each bar has its own box.
+    #[default]
+    Each,
+    /// Neighbouring bars without text are close together in one box.
+    Shared,
+}
+
+impl Backing {
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::Each, Self::Shared];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Nothing => "none",
+            Self::Each => "each",
+            Self::Shared => "shared",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nothing => "None",
+            Self::Each => "Each",
+            Self::Shared => "Shared",
+        }
+    }
 }
 
 impl Gauge {
-    pub fn percent(label: &'static str, percent: Option<f32>) -> Self {
-        let percent = percent.map(|p| p.round().clamp(0.0, 100.0) as u8);
+    pub fn new(module: Module, look: Look, (reading, history): (&Reading, &History)) -> Self {
+        let Look {
+            parts,
+            toggles,
+            bars,
+        } = look;
+        let text = match module.unit {
+            _ if !parts.has(Part::Value) => Text::Nothing,
+            Unit::Percent => Text::Value(module.text(reading)),
+            Unit::Rate => rates(reading.levels, toggles),
+        };
         Self {
-            label,
-            reading: Reading::Percent(percent),
+            module,
+            label: parts.has(Part::Label),
+            text,
+            bar: parts.has(Part::Bar).then_some(bars),
+            level: module.percent(reading).map(steps),
+            corners: bars.corners,
+            chart: parts.has(Part::Chart).then(|| columns(module, history)),
         }
     }
 
-    pub fn traffic(label: &'static str, traffic: Option<Traffic>) -> Self {
-        let rates = traffic.map(|t| [t.up, t.down].map(format::rate));
-        Self {
-            label,
-            reading: Reading::Traffic(rates),
+    /// Its name, and its value where it shows one.
+    pub fn describe(&self) -> String {
+        let label = self.module.label;
+        match &self.text {
+            Text::Nothing => label.to_owned(),
+            Text::Value(value) => format!("{label} {value}"),
+            Text::Rates {
+                rows: [up, down], ..
+            } => format!("{label} ↑ {up}  ↓ {down}"),
         }
     }
 
-    pub fn value_text(&self) -> String {
-        match &self.reading {
-            Reading::Percent(Some(percent)) => format!("{percent}%"),
-            Reading::Traffic(Some([up, down])) => format!("↑ {up}  ↓ {down}"),
-            Reading::Percent(None) | Reading::Traffic(None) => DASH.to_owned(),
+    pub(crate) fn text_width(&self) -> f32 {
+        match self.text {
+            Text::Nothing if self.label => LABEL_WIDTH,
+            Text::Nothing => 0.0,
+            Text::Value(_) => self.module.width,
+            Text::Rates {
+                arrows, per_second, ..
+            } => {
+                let extra = |on: bool, width: f32| if on { width } else { 0.0 };
+                self.module.width + extra(arrows, ARROW_WIDTH) + extra(per_second, PER_SECOND_WIDTH)
+            }
         }
     }
 
-    /// In points.
-    fn width(&self) -> f32 {
-        match self.reading {
-            Reading::Percent(_) => TEXT_WIDTH + TEXT_GAP + BAR_WIDTH,
-            Reading::Traffic(_) => RATE_WIDTH,
-        }
+    fn is_lone_bar(&self) -> bool {
+        self.bar.is_some() && self.chart.is_none() && self.text_width() == 0.0
+    }
+
+    /// Whether its bar is in a box with its neighbours.
+    pub(crate) fn is_boxed(&self) -> bool {
+        self.is_lone_bar() && self.bar.is_some_and(|b| b.backing == Backing::Shared)
+    }
+
+    /// Where its bar and its chart start and end, side by side after the text, and its whole width.
+    pub(crate) fn columns(&self) -> ([[f32; 2]; 2], f32) {
+        let mut end = self.text_width();
+        let mut place = |width: f32| {
+            if width > 0.0 {
+                let left = if end > 0.0 { end + LOOK_GAP } else { end };
+                end = left + width;
+            }
+            [end - width, end]
+        };
+        let bar = place(self.bar.map_or(0.0, |bars| bars.width.points()));
+        let chart = place(self.chart.map_or(0.0, |c| COLUMN_WIDTH * c.len() as f32));
+        ([bar, chart], end)
     }
 }
 
+fn rates([down, up]: [Option<f32>; 2], toggles: Flags) -> Text {
+    let per_second = toggles.has(PER_SECOND);
+    let row = |rate: Option<f32>| {
+        let mut text = rate.map_or_else(|| DASH.to_owned(), |rate| format::rate(rate.into()));
+        if !per_second && text.ends_with("/s") {
+            text.truncate(text.len() - 2);
+        }
+        text
+    };
+    Text::Rates {
+        rows: [row(up), row(down)],
+        arrows: toggles.has(ARROWS),
+        per_second,
+    }
+}
+
+/// The chart ends with the newest reading, at the right.
+fn columns(module: Module, history: &History) -> [u8; COLUMNS] {
+    let mut columns = [0; COLUMNS];
+    for (column, level) in columns.iter_mut().rev().zip(history.newest(module)) {
+        *column = level.map_or(0, steps);
+    }
+    columns
+}
+
+fn steps(percent: f32) -> u8 {
+    (percent.clamp(0.0, 100.0) / 100.0 * f32::from(STEPS)).round() as u8
+}
+
+/// Where each gauge starts and how wide it is, then the width of them all. In points. They depend
+/// only on which gauges there are, so the menu bar doesn't shift as values change.
+pub(crate) fn layout(gauges: &[Gauge]) -> (Vec<[f32; 2]>, f32) {
+    let mut end = EDGE;
+    let mut spans = Vec::with_capacity(gauges.len());
+    let mut before: Option<&Gauge> = None;
+    for gauge in gauges {
+        let gap = match before {
+            None => 0.0,
+            Some(before) if before.is_boxed() && gauge.is_boxed() => SHARED_GAP,
+            Some(before) if before.is_lone_bar() && gauge.is_lone_bar() => LONE_BAR_GAP,
+            Some(_) => GAUGE_GAP,
+        };
+        let was_boxed = before.is_some_and(Gauge::is_boxed);
+        let inset = if was_boxed != gauge.is_boxed() {
+            BOX_INSET
+        } else {
+            0.0
+        };
+        let (_, width) = gauge.columns();
+        let left = end + gap + inset;
+        spans.push([left, width]);
+        end = left + width;
+        before = Some(gauge);
+    }
+    if before.is_some_and(Gauge::is_boxed) {
+        end += BOX_INSET;
+    }
+    (spans, end + EDGE)
+}
+
+/// The width of the gauges side by side, in points.
+pub fn strip_width(gauges: &[Gauge]) -> f32 {
+    layout(gauges).1
+}
+
+/// `[x, y, width, height]` in physical desktop pixels.
+pub type ScreenRect = [i32; 4];
+
+/// A click on the gauges.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GaugeStyle {
-    /// Image height in pixels; the gauges are centred in it.
-    pub height: u32,
-    /// Pixels per point.
-    pub scale: f32,
-    pub ink: [u8; 3],
+pub struct Click {
+    /// The gauge's own part of the screen, or all of them when `module` is `None`.
+    pub anchor: ScreenRect,
+    pub module: Option<Module>,
 }
 
-/// Straight-alpha RGBA rows, top down.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-impl Image {
-    fn new(width: u32, height: u32, ink: [u8; 3]) -> Self {
-        let rgba = [ink[0], ink[1], ink[2], 0].repeat((width * height) as usize);
+impl Click {
+    /// On no gauge in particular.
+    pub fn on_all(bounds: ScreenRect) -> Self {
         Self {
-            width,
-            height,
-            rgba,
+            anchor: bounds,
+            module: None,
         }
     }
 
-    fn cover(&mut self, x: i32, y: i32, alpha: u8) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let at = (y as usize * self.width as usize + x as usize) * 4 + 3;
-        self.rgba[at] = self.rgba[at].max(alpha);
-    }
-
-    fn fill(&mut self, [left, top, right, bottom]: [i32; 4], alpha: u8) {
-        for y in top..bottom {
-            for x in left..right {
-                self.cover(x, y, alpha);
-            }
-        }
-    }
-}
-
-pub struct GaugeRenderer {
-    font: FontVec,
-}
-
-/// One gauge's part of an image. Drawing on it is in points, from its top left.
-struct Canvas<'a> {
-    image: &'a mut Image,
-    scale: f32,
-    origin: [f32; 2],
-}
-
-impl Canvas<'_> {
-    fn pixels(&self, [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
-        let [left, top] = self.origin;
-        [left + x0, top + y0, left + x1, top + y1].map(|points| points * self.scale)
-    }
-}
-
-impl GaugeRenderer {
-    pub fn new() -> Result<Self, FontError> {
-        Ok(Self {
-            font: system_font()?,
-        })
-    }
-
-    /// The gauges side by side. The width depends only on which gauges there are, so the menu bar
-    /// doesn't shift as values change.
-    pub fn strip(&self, gauges: &[Gauge], style: GaugeStyle) -> Image {
-        let gaps = GAUGE_GAP * gauges.len().saturating_sub(1) as f32;
-        let points = 2.0 * EDGE + gaps + gauges.iter().map(Gauge::width).sum::<f32>();
-        let width = (points * style.scale).ceil() as u32;
-        let mut image = Image::new(width, style.height, style.ink);
-        let top = (style.height as f32 / style.scale - CONTENT_HEIGHT) / 2.0;
-        let mut left = EDGE;
-        for gauge in gauges {
-            let mut canvas = Canvas {
-                image: &mut image,
-                scale: style.scale,
-                origin: [left, top],
-            };
-            match &gauge.reading {
-                Reading::Percent(percent) => self.draw_percent(&mut canvas, gauge, *percent),
-                Reading::Traffic(rates) => self.draw_traffic(&mut canvas, rates.as_ref()),
-            }
-            left += gauge.width() + GAUGE_GAP;
-        }
-        image
-    }
-
-    /// Label over value, with a vertical bar beside them.
-    fn draw_percent(&self, canvas: &mut Canvas, gauge: &Gauge, percent: Option<u8>) {
-        self.text_right(
-            canvas,
-            (gauge.label, LABEL_SIZE),
-            [TEXT_WIDTH, LABEL_BASELINE],
-        );
-        let value = gauge.value_text();
-        self.text_right(canvas, (&value, VALUE_SIZE), [TEXT_WIDTH, VALUE_BASELINE]);
-        let left = TEXT_WIDTH + TEXT_GAP;
-        let bottom = CONTENT_HEIGHT - BAR_INSET;
-        let bounds = canvas.pixels([left, BAR_INSET, left + BAR_WIDTH, bottom]);
-        draw_bar(canvas.image, bounds, percent);
-    }
-
-    /// Upload over download.
-    fn draw_traffic(&self, canvas: &mut Canvas, rates: Option<&[String; 2]>) {
-        for (i, baseline) in RATE_BASELINES.into_iter().enumerate() {
-            let arrow = self.text_width(ARROWS[i], RATE_SIZE);
-            self.text_right(canvas, (ARROWS[i], RATE_SIZE), [arrow, baseline]);
-            let rate = rates.map_or(DASH, |rates| &rates[i]);
-            self.text_right(canvas, (rate, RATE_SIZE), [RATE_WIDTH, baseline]);
-        }
-    }
-
-    /// Bars only, in a square: for tray icons too small for text. Traffic has no bar.
-    pub fn icon(&self, gauges: &[Gauge], size: u32, ink: [u8; 3]) -> Image {
-        let mut bars: Vec<Option<u8>> = gauges
+    /// Which of `gauges`, drawn in the middle of `bounds`, was clicked at `x`. A click between
+    /// two goes to the nearer one.
+    pub fn at(x: i32, bounds: ScreenRect, (gauges, scale): (&[Gauge], f32)) -> Self {
+        let (spans, total) = layout(gauges);
+        let [left, top, width, height] = bounds;
+        let origin = left as f32 + (width as f32 - total * scale) / 2.0;
+        let at = (x as f32 - origin) / scale;
+        let distance = |[left, width]: [f32; 2]| (left - at).max(at - left - width).max(0.0);
+        let nearest = gauges
             .iter()
-            .filter_map(|gauge| match gauge.reading {
-                Reading::Percent(percent) => Some(percent),
-                Reading::Traffic(_) => None,
-            })
-            .collect();
-        if bars.is_empty() {
-            // An empty bar, so there is still something to click.
-            bars.push(None);
-        }
-        let mut image = Image::new(size, size, ink);
-        let slot = size as f32 / bars.len() as f32;
-        for (i, percent) in bars.into_iter().enumerate() {
-            let left = slot * i as f32;
-            let bounds = [left + slot * 0.15, 0.0, left + slot * 0.85, size as f32];
-            draw_bar(&mut image, bounds, percent);
-        }
-        image
-    }
-
-    fn text_width(&self, text: &str, size: f32) -> f32 {
-        let font = self.font.as_scaled(PxScale::from(size));
-        text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum()
-    }
-
-    /// Text and its size, ending at `right`. All in points.
-    fn text_right(&self, canvas: &mut Canvas, (text, size): (&str, f32), at: [f32; 2]) {
-        let [right, baseline, ..] = canvas.pixels([at[0], at[1], 0.0, 0.0]);
-        let size = size * canvas.scale;
-        let scale = PxScale::from(size);
-        let font = self.font.as_scaled(scale);
-        let image = &mut *canvas.image;
-        let mut x = right - self.text_width(text, size);
-        for c in text.chars() {
-            let id = font.glyph_id(c);
-            let glyph = id.with_scale_and_position(scale, point(x, baseline));
-            if let Some(outline) = self.font.outline_glyph(glyph) {
-                let min = outline.px_bounds().min;
-                outline.draw(|gx, gy, coverage| {
-                    let alpha = (coverage.clamp(0.0, 1.0) * 255.0) as u8;
-                    image.cover(min.x as i32 + gx as i32, min.y as i32 + gy as i32, alpha);
-                });
-            }
-            x += font.h_advance(id);
+            .zip(spans)
+            .min_by(|(_, a), (_, b)| distance(*a).total_cmp(&distance(*b)));
+        let Some((gauge, [start, width])) = nearest else {
+            return Self::on_all(bounds);
+        };
+        let x = (origin + start * scale).round() as i32;
+        Self {
+            anchor: [x, top, (width * scale).round() as i32, height],
+            module: Some(gauge.module),
         }
     }
-}
-
-fn draw_bar(image: &mut Image, bounds: [f32; 4], percent: Option<u8>) {
-    let [left, top, right, bottom] = bounds.map(|v| v.round() as i32);
-    image.fill([left, top, right, bottom], TRACK_ALPHA);
-    let filled = (bottom - top) as f32 * f32::from(percent.unwrap_or(0)) / 100.0;
-    image.fill([left, bottom - filled.round() as i32, right, bottom], 255);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const STYLE: GaugeStyle = GaugeStyle {
-        height: 44,
-        scale: 2.0,
-        ink: [255, 255, 255],
-    };
-
-    fn opaque(image: &Image) -> usize {
-        image.rgba.chunks(4).filter(|p| p[3] == 255).count()
-    }
-
-    #[test]
-    fn traffic_text_fits_its_column() {
-        let renderer = GaugeRenderer::new().unwrap();
-        let widest = ["999 KB/s", "99.9 MB/s", "888 MB/s"];
-        for (arrow, rate) in ARROWS.iter().flat_map(|a| widest.map(|r| (a, r))) {
-            let width =
-                renderer.text_width(arrow, RATE_SIZE) + renderer.text_width(rate, RATE_SIZE);
-            assert!(width < RATE_WIDTH, "{arrow} {rate} is {width} wide");
-        }
-        for arrow in ARROWS {
-            let glyph = renderer.font.glyph_id(arrow.chars().next().unwrap());
-            assert_ne!(glyph.0, 0, "the font has no {arrow}");
+    fn look(parts: &[Part], bars: Bars) -> Look {
+        Look {
+            parts: parts.iter().copied().collect(),
+            toggles: Flags::default(),
+            bars,
         }
     }
 
-    #[test]
-    fn an_icon_without_percentages_is_not_blank() {
-        let renderer = GaugeRenderer::new().unwrap();
-        let icon = renderer.icon(&[Gauge::traffic("NET", None)], 16, [0; 3]);
-        assert!(icon.rgba.chunks(4).any(|p| p[3] > 0));
+    fn gauge(module: Module, parts: &[Part]) -> Gauge {
+        let look = look(parts, Bars::default());
+        Gauge::new(module, look, (&Reading::default(), &History::new(1)))
     }
 
     #[test]
-    fn strip_width_does_not_depend_on_values() {
-        let renderer = GaugeRenderer::new().unwrap();
-        let width = |p| renderer.strip(&[Gauge::percent("CPU", p)], STYLE).width;
-        assert_eq!(width(None), width(Some(5.0)));
-        assert_eq!(width(Some(5.0)), width(Some(100.0)));
+    fn a_click_finds_its_gauge() {
+        let gauges = [
+            gauge(Module::CPU, &[Part::Label, Part::Value, Part::Bar]),
+            gauge(Module::MEMORY, &[Part::Label, Part::Value]),
+        ];
+        // Points: the CPU from 1 to 34, memory from 41 to 66, 67 in all. Drawn at 2x, 33 px in.
+        let bounds = [1000, 0, 200, 48];
+        let click = |x| Click::at(x, bounds, (&gauges, 2.0));
+        assert_eq!(click(1050).module, Some(Module::CPU));
+        assert_eq!(click(1050).anchor, [1035, 0, 66, 48]);
+        assert_eq!(click(1150).anchor, [1115, 0, 50, 48]);
+        assert_eq!(click(1105).module, Some(Module::CPU));
+        assert_eq!(click(1115).module, Some(Module::MEMORY));
+        assert_eq!(click(1000).module, Some(Module::CPU));
+        assert_eq!(click(1199).module, Some(Module::MEMORY));
     }
 
     #[test]
-    fn strip_text_stays_inside_its_column_at_full_load() {
-        let renderer = GaugeRenderer::new().unwrap();
-        let image = renderer.strip(&[Gauge::percent("CPU", Some(100.0))], STYLE);
-        let edge = (EDGE * STYLE.scale) as u32 - 1;
-        let spilled = (0..image.height)
-            .flat_map(|y| (0..edge).map(move |x| (y * image.width + x) as usize * 4 + 3))
-            .any(|at| image.rgba[at] > 0);
-        assert!(!spilled);
+    fn a_click_without_gauges_has_no_module() {
+        let click = Click::at(5, [0, 0, 10, 10], (&[], 1.0));
+        assert_eq!((click.module, click.anchor), (None, [0, 0, 10, 10]));
     }
 
     #[test]
-    fn icon_bar_fills_with_the_value() {
-        let renderer = GaugeRenderer::new().unwrap();
-        let filled = |p| opaque(&renderer.icon(&[Gauge::percent("CPU", p)], 20, [0; 3]));
-        assert_eq!(filled(None), 0);
-        assert_eq!(filled(Some(50.0)) * 2, filled(Some(100.0)));
+    fn only_the_chosen_parts_take_room() {
+        let width = |parts: &[Part]| gauge(Module::CPU, parts).columns().1;
+        assert_eq!(width(&[Part::Bar]), 5.0);
+        assert_eq!(width(&[Part::Label, Part::Bar]), LABEL_WIDTH + 8.0);
+        assert_eq!(width(&[Part::Chart]), 28.0);
+        assert_eq!(width(&Part::ALL), 25.0 + 3.0 + 5.0 + 3.0 + 28.0);
+    }
+
+    #[test]
+    fn bars_share_a_box_without_text_between_them() {
+        let bars = Bars {
+            corners: Corners::Square,
+            width: BarWidth::Thin,
+            backing: Backing::Shared,
+        };
+        let gauge = |module, parts: &[Part]| {
+            let data = (&Reading::default(), &History::new(1));
+            Gauge::new(module, look(parts, bars), data)
+        };
+        let (bar, text) = (&[Part::Bar][..], &[Part::Value, Part::Bar][..]);
+        let three = [Module::CPU, Module::GPU, Module::MEMORY].map(|m| gauge(m, bar));
+        // Two edges, two insets, three bars and two gaps.
+        assert_eq!(strip_width(&three), 2.0 + 4.0 + 9.0 + 4.0);
+        let mixed = [gauge(Module::CPU, text), gauge(Module::GPU, bar)];
+        let (spans, width) = layout(&mixed);
+        assert_eq!(spans, [[1.0, 31.0], [32.0 + 7.0 + 2.0, 3.0]]);
+        assert_eq!(width, 44.0 + 2.0 + 1.0);
+    }
+
+    #[test]
+    fn a_change_nobody_would_see_changes_nothing() {
+        let show = |percent, parts: &[Part]| {
+            let look = look(parts, Bars::default());
+            let reading = Reading::percent(Some(percent));
+            Gauge::new(Module::CPU, look, (&reading, &History::new(1)))
+        };
+        assert_eq!(show(50.0, &[Part::Bar]), show(51.0, &[Part::Bar]));
+        assert_ne!(show(50.0, &[Part::Bar]), show(54.0, &[Part::Bar]));
+        assert_ne!(show(50.0, &[Part::Value]), show(51.0, &[Part::Value]));
+    }
+
+    #[test]
+    fn a_chart_ends_with_the_newest_reading() {
+        let mut history = History::new(40);
+        for i in 0..20u8 {
+            history.push(&Reading::percent(Some(f32::from(i) * 100.0 / 32.0)));
+        }
+        let columns = columns(Module::CPU, &history);
+        assert_eq!((columns[0], columns[COLUMNS - 1]), (6, 19));
     }
 }

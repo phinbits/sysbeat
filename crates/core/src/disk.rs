@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sysinfo::{DiskRefreshKind, Disks, Error};
@@ -13,8 +13,16 @@ const SPACE_INTERVAL: Duration = Duration::from_secs(30);
 pub struct Disk {
     pub used: u64,
     pub total: u64,
-    /// Bytes per second. `None` until two reads exist.
+    /// Bytes per second. `None` until two reads exist, or when not asked for.
     pub activity: Option<Activity>,
+}
+
+/// Any drive with files on it, the system's own included.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drive {
+    pub name: String,
+    pub used: u64,
+    pub total: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,39 +40,90 @@ impl Disk {
 pub struct DiskMeter {
     disks: Disks,
     system: PathBuf,
-    space_read_at: Instant,
+    listed_at: Instant,
     rates: RateMeter<()>,
 }
 
 impl DiskMeter {
     pub fn new(now: Instant) -> Result<Self, Error> {
-        let refresh = DiskRefreshKind::nothing().with_storage().with_io_usage();
         Ok(Self {
-            disks: Disks::new_with_refreshed_list_specifics(refresh)?,
+            disks: list()?,
             system: system_mount(),
-            space_read_at: now,
+            listed_at: now,
             rates: RateMeter::new(),
         })
     }
 
-    /// `None` when the system disk isn't listed.
-    pub fn read(&mut self, now: Instant) -> Option<Disk> {
+    /// `None` when the system disk isn't listed. Its activity costs a request of its own, so only
+    /// when `busy` asks for it.
+    pub fn usage(&mut self, now: Instant, busy: bool) -> Option<Disk> {
+        self.renew(now);
         let mut disks = self.disks.iter_mut();
         let disk = disks.find(|d| d.mount_point() == self.system)?;
-        let mut refresh = DiskRefreshKind::nothing().with_io_usage();
-        if now.duration_since(self.space_read_at) >= SPACE_INTERVAL {
-            refresh = refresh.with_storage();
-            self.space_read_at = now;
+        if busy {
+            disk.refresh_specifics(DiskRefreshKind::nothing().with_io_usage());
+        } else {
+            // The next activity must not be an average since long ago.
+            self.rates = RateMeter::new();
         }
-        disk.refresh_specifics(refresh);
         let io = disk.usage();
         let counters = [((), [io.total_read_bytes, io.total_written_bytes])];
-        let rates = self.rates.update(now, counters);
+        let rates = busy.then(|| self.rates.update(now, counters)).flatten();
         Some(Disk {
             used: disk.total_space().saturating_sub(disk.available_space()),
             total: disk.total_space(),
             activity: rates.map(|[read, written]| Activity { read, written }),
         })
+    }
+
+    /// Every drive, the system's first, as of at most `SPACE_INTERVAL` ago.
+    pub fn drives(&mut self, now: Instant) -> Vec<Drive> {
+        self.renew(now);
+        let mut drives: Vec<_> = self
+            .disks
+            .iter()
+            .filter(|d| d.total_space() > 0 && is_drive(d.mount_point()))
+            .collect();
+        drives.sort_by_key(|d| (d.mount_point() != self.system, d.mount_point()));
+        let drives = drives.into_iter().map(|disk| Drive {
+            name: drive_name(&disk.name().to_string_lossy(), disk.mount_point()),
+            used: disk.total_space().saturating_sub(disk.available_space()),
+            total: disk.total_space(),
+        });
+        drives.collect()
+    }
+
+    /// Lists the disks anew once their free space is old. Asking those of the last list again isn't
+    /// enough: macOS keeps answering for each with what it said first.
+    fn renew(&mut self, now: Instant) {
+        if now.duration_since(self.listed_at) < SPACE_INTERVAL {
+            return;
+        }
+        self.listed_at = now;
+        match list() {
+            Ok(disks) => self.disks = disks,
+            Err(error) => eprintln!("sysbeat: disks: {error}"),
+        }
+    }
+}
+
+fn list() -> Result<Disks, Error> {
+    Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+}
+
+/// macOS splits its own disk into volumes that all report the same space.
+fn is_drive(mount: &Path) -> bool {
+    !mount.starts_with("/System/Volumes")
+}
+
+/// "Data (D:)" on Windows, where a drive may have no name of its own. "Backup" elsewhere.
+fn drive_name(name: &str, mount: &Path) -> String {
+    let mount = mount.to_string_lossy();
+    let mount = mount.trim_end_matches('\\');
+    match (name, cfg!(windows)) {
+        ("", _) => mount.to_owned(),
+        (name, true) => format!("{name} ({mount})"),
+        (name, false) => name.to_owned(),
     }
 }
 
@@ -84,11 +143,27 @@ mod tests {
     fn finds_the_system_disk_and_its_activity() {
         let start = Instant::now();
         let mut meter = DiskMeter::new(start).unwrap();
-        let first = meter.read(start).unwrap();
+        let first = meter.usage(start, true).unwrap();
         assert!(first.used > 0 && first.used < first.total);
         assert_eq!(first.activity, None);
         assert!(meter.disks.iter().any(|d| d.usage().total_read_bytes > 0));
-        let second = meter.read(start + Duration::from_secs(1)).unwrap();
+        let second = meter.usage(start + Duration::from_secs(1), true).unwrap();
         assert!(second.activity.is_some());
+        let drives = meter.drives(start);
+        assert_eq!(drives[0].total, first.total);
+        assert!(drives.iter().all(|d| !d.name.is_empty()));
+    }
+
+    #[test]
+    fn free_space_is_asked_for_anew_but_not_often() {
+        let start = Instant::now();
+        let mut meter = DiskMeter::new(start).unwrap();
+        meter.usage(start + SPACE_INTERVAL / 2, false).unwrap();
+        meter.drives(start + SPACE_INTERVAL / 2);
+        assert_eq!(meter.listed_at, start);
+        let later = start + SPACE_INTERVAL;
+        meter.drives(later);
+        meter.usage(later + SPACE_INTERVAL / 2, true).unwrap();
+        assert_eq!(meter.listed_at, later);
     }
 }

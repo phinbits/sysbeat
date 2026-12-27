@@ -37,15 +37,16 @@ pub fn refresh(login: &mut Login, handle: &AppHandle<Popup>) {
 }
 
 pub fn set(login: &mut Login, handle: &AppHandle<Popup>, on: bool) {
-    login.on = on;
-    request(login, handle, move || rune::set_login_item(on));
+    let asked = request(login, handle, move || rune::set_login_item(on));
+    login.on = if asked { on } else { !on };
 }
 
+/// Returns whether the system is being asked.
 fn request(
     login: &mut Login,
     handle: &AppHandle<Popup>,
     call: impl FnOnce() -> Result<LoginItemStatus, login_item::LoginItemError> + Send + 'static,
-) {
+) -> bool {
     login.request += 1;
     let (request, handle) = (login.request, handle.clone());
     let spawned = std::thread::Builder::new()
@@ -59,9 +60,10 @@ fn request(
             });
         });
     if let Err(error) = spawned {
-        login.on = false;
         login.note = Some(format!("Couldn't ask the system: {error}"));
+        return false;
     }
+    true
 }
 
 impl Login {
@@ -73,7 +75,8 @@ impl Login {
                 self.note = note.map(str::to_owned);
             }
             Err(error) => {
-                self.on = false;
+                // Only a change can fail, and then nothing did.
+                self.on = !self.on;
                 self.note = Some(format!("Couldn't change this: {error}"));
             }
         }

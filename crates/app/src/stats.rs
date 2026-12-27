@@ -1,99 +1,137 @@
-//! The popup's page of charts.
+//! A module's heading and graph, and the popup's page with all of them.
 
 use rune::tok::{Theme, radius, space, type_};
 use rune::{Color, El, canvas_with, col, el, row, spacer, text};
-use sysbeat_core::{Battery, Disk, History, Module, Power, Sample, Traffic, format};
+use sysbeat_core::{DASH, Graph, History, Module, Reading, Unit, format};
 
 use crate::chart::{self, Series};
-use crate::popup::{CONTENT_WIDTH, Paint};
+use crate::controls::ROW;
+use crate::icons;
+use crate::monitor::Data;
+use crate::popup::{BODY, CONTENT_WIDTH, Paint, Popup};
+use crate::settings_page::{WARNING, warning};
 
 const HEADING: f32 = 18.0;
-const CHART: f32 = 44.0;
-const LEVEL: f32 = 6.0;
-const GAP: f32 = 6.0;
-/// Bytes per second a network chart spans at least, so that idle chatter stays flat.
-const QUIET_NETWORK: f64 = 10.0 * 1024.0;
+const CHART: f32 = 40.0;
+const SECTION_GAP: f32 = 10.0;
+const LEVEL: f32 = 5.0;
+const GAP: f32 = 4.0;
 
-pub fn modules(history: &History) -> impl Iterator<Item = Module> {
-    let latest = history.latest().copied().unwrap_or_default();
-    Module::ALL.into_iter().filter(move |m| m.exists(&latest))
+fn modules(popup: &Popup) -> impl Iterator<Item = Module> {
+    let choices = popup.settings.modules.iter();
+    choices
+        .filter(|c| c.enabled && c.overview)
+        .map(|c| c.module)
+}
+
+pub fn page_height(popup: &Popup) -> f32 {
+    let heights = modules(popup).map(|module| SECTION_GAP + height(module));
+    let sum: f32 = heights.sum();
+    let sections = if sum > 0.0 { sum - SECTION_GAP } else { ROW };
+    let warning = popup.room_warning().map(|_| SECTION_GAP + WARNING);
+    sections + warning.unwrap_or(0.0)
+}
+
+/// Every module the overview has. One with a panel opens it.
+pub fn page(popup: &Popup, paint: Paint) -> El {
+    let theme = paint.theme;
+    let sections: Vec<El> = modules(popup)
+        .map(|module| {
+            let section = section(module, popup.data(module), paint);
+            if !popup.settings.choice(module).panel {
+                return section;
+            }
+            section
+                .role("button")
+                .focusable(true)
+                .radius(radius::SM)
+                .hover(theme.hover)
+                .press(theme.press)
+                .on_press(move |popup: &mut Popup| popup.go(popup.page_of(Some(module))))
+        })
+        .collect();
+    if sections.is_empty() {
+        let hint = "Nothing here. Turn modules on in Settings.";
+        let hint = text(hint).font(BODY).color(theme.text_secondary);
+        return row().w_full().h(ROW).center_y().child(hint);
+    }
+    let warning = popup.room_warning().map(|lines| warning(lines, paint));
+    col()
+        .w_full()
+        .gap(SECTION_GAP)
+        .children(sections)
+        .children(warning)
 }
 
 pub fn height(module: Module) -> f32 {
-    match module {
-        Module::Cpu | Module::Gpu | Module::Memory | Module::Network => HEADING + GAP + CHART,
-        Module::Disk => HEADING + GAP + LEVEL + GAP + HEADING,
-        Module::Battery => HEADING + GAP + LEVEL,
+    match module.graph {
+        Graph::Nothing => HEADING,
+        Graph::Line | Graph::Rates => HEADING + GAP + CHART,
+        Graph::Level => HEADING + GAP + LEVEL,
+        Graph::LevelAndNote => HEADING + GAP + LEVEL + GAP + HEADING,
     }
 }
 
-pub fn section(module: Module, history: &History, paint: Paint) -> El {
-    let latest = history.latest().copied().unwrap_or_default();
-    let gauge = module.gauge(&latest);
-    let Paint { theme, accent } = paint;
-    let value = gauge.value_text();
-    let load = |percent: fn(&Sample) -> Option<f32>| {
-        let points = chart::points(history, |s| Some(percent(s)? / 100.0));
-        chart_box(vec![filled(points, accent)], theme)
+pub fn section(module: Module, data: &Data, paint: Paint) -> El {
+    let reading = &data.reading;
+    let value = match module.unit {
+        Unit::Rate => rates(reading.levels, paint),
+        Unit::Percent => text(module.text(reading))
+            .font(type_::TITLE)
+            .color(paint.theme.text),
     };
-    let reading = match module {
-        Module::Network => traffic(latest.network, paint),
-        _ => text(value.clone()).font(type_::TITLE).color(theme.text),
-    };
-    let (detail, body) = match module {
-        Module::Cpu => (None, load(|s| s.cpu_percent)),
-        Module::Gpu => (None, load(|s| s.gpu_percent)),
-        Module::Memory => {
-            let detail = format::memory(latest.memory_used, latest.memory_total);
-            let detail = (latest.memory_total > 0).then_some(detail);
-            (detail, load(Sample::memory_percent))
-        }
-        Module::Network => (None, network(history, paint)),
-        Module::Disk => {
-            let detail = latest.disk.map(|d| format::disk(d.used, d.total));
-            let percent = latest.disk.as_ref().and_then(Disk::percent);
-            let body = col()
-                .w_full()
-                .gap(GAP)
-                .child(level(percent, paint))
-                .child(activity(latest.disk, theme));
-            (detail, body)
-        }
-        Module::Battery => {
-            let percent = latest.battery.map(|b| b.percent);
-            let detail = latest.battery.map(battery_detail);
-            (detail, level(percent, paint))
-        }
-    };
-    let label = [Some(module.name().to_owned()), Some(value), detail.clone()];
+    let label = [
+        Some(module.name.to_owned()),
+        Some(module.text(reading)),
+        reading.detail.clone(),
+    ];
     col()
-        .key(module.key())
+        .key(module.key)
         .label(label.into_iter().flatten().collect::<Vec<_>>().join(", "))
         .w_full()
         .gap(GAP)
-        .child(
-            heading(module, detail.as_ref(), theme)
-                .child(spacer())
-                .child(reading),
-        )
-        .child(body)
+        .child(heading(module, reading, paint).child(value))
+        .children(graph(module, data, paint))
 }
 
-fn heading(module: Module, detail: Option<&String>, theme: Theme) -> El {
-    let heading = row()
+fn graph(module: Module, data: &Data, paint: Paint) -> Vec<El> {
+    let percent = module.percent(&data.reading);
+    match module.graph {
+        Graph::Nothing => Vec::new(),
+        Graph::Line => {
+            let points = chart::points(&data.history, |levels| levels[0]);
+            vec![chart_box(vec![filled(points, paint.accent)], paint.theme)]
+        }
+        Graph::Rates => vec![rates_chart(&data.history, paint)],
+        Graph::Level => vec![level(percent, paint)],
+        Graph::LevelAndNote => {
+            let note = data.reading.note.clone().unwrap_or_default();
+            let note = row().h(HEADING).center_y().child(quiet(note, paint.theme));
+            vec![level(percent, paint), note]
+        }
+    }
+}
+
+fn heading(module: Module, reading: &Reading, paint: Paint) -> El {
+    let theme = paint.theme;
+    let detail = reading.detail.clone();
+    let name = row()
+        .gap(space::S1)
+        .center_y()
+        .child(icons::of(module, paint))
+        .child(text(module.name).font(type_::TITLE).color(theme.text));
+    row()
         .w_full()
         .h(HEADING)
         .gap(space::S2)
         .center_y()
-        .child(text(module.name()).font(type_::TITLE).color(theme.text));
-    match detail {
-        Some(detail) => heading.child(quiet(detail.clone(), theme)),
-        None => heading,
-    }
+        .child(name)
+        .children(detail.map(|detail| quiet(detail, theme).truncate().shrink()))
+        .child(spacer())
 }
 
 fn quiet(s: String, theme: Theme) -> El {
-    text(s).font(type_::BODY).color(theme.text_secondary)
+    text(s).font(BODY).color(theme.text_secondary)
 }
 
 fn filled(points: chart::Points, color: Color) -> Series {
@@ -113,36 +151,30 @@ fn chart_box(series: Vec<Series>, theme: Theme) -> El {
 }
 
 /// The rates, each in the colour of its line in the chart.
-fn traffic(latest: Option<Traffic>, paint: Paint) -> El {
-    let rate = |arrow: &str, bytes: Option<f64>| {
-        let rate = bytes.map_or_else(|| "–".to_owned(), format::rate);
+fn rates([down, up]: [Option<f32>; 2], paint: Paint) -> El {
+    let rate = |arrow: &str, rate: Option<f32>| {
+        let rate = rate.map_or_else(|| DASH.to_owned(), |rate| format::rate(rate.into()));
         text(format!("{arrow} {rate}")).font(type_::TITLE)
     };
     row()
         .gap(space::S3)
-        .child(rate("↑", latest.map(|t| t.up)).color(paint.theme.text_secondary))
-        .child(rate("↓", latest.map(|t| t.down)).color(paint.accent))
+        .child(rate("↑", up).color(paint.upload))
+        .child(rate("↓", down).color(paint.accent))
 }
 
 /// Both directions on one scale: the busiest moment shown.
-fn network(history: &History, paint: Paint) -> El {
-    let traffic = history.iter().filter_map(|s| s.network);
-    let peak = traffic.fold(QUIET_NETWORK, |peak, t| peak.max(t.down).max(t.up));
-    let points = |rate: fn(Traffic) -> f64| {
-        chart::points(history, |s| Some((rate(s.network?) / peak) as f32))
-    };
+fn rates_chart(history: &History, paint: Paint) -> El {
+    let peak = history.peak();
+    let points = |i: usize| chart::points(history, |levels| Some(levels[i]? / peak * 100.0));
     let up = Series {
-        points: points(|t| t.up),
-        color: paint.theme.text_secondary,
+        points: points(1),
+        color: paint.upload,
         filled: false,
     };
-    chart_box(
-        vec![filled(points(|t| t.down), paint.accent), up],
-        paint.theme,
-    )
+    chart_box(vec![filled(points(0), paint.accent), up], paint.theme)
 }
 
-fn level(percent: Option<f32>, paint: Paint) -> El {
+pub fn level(percent: Option<f32>, paint: Paint) -> El {
     let width = CONTENT_WIDTH * percent.unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
     el().w_full()
         .h(LEVEL)
@@ -153,56 +185,4 @@ fn level(percent: Option<f32>, paint: Paint) -> El {
                 .radius(LEVEL / 2.0)
                 .fill(paint.accent),
         )
-}
-
-fn activity(disk: Option<Disk>, theme: Theme) -> El {
-    let activity = disk.and_then(|d| d.activity);
-    let rate = |bytes: Option<f64>| bytes.map_or_else(|| "–".to_owned(), format::rate);
-    row()
-        .w_full()
-        .h(HEADING)
-        .center_y()
-        .gap(space::S3)
-        .child(quiet(
-            format!("Read {}", rate(activity.map(|a| a.read))),
-            theme,
-        ))
-        .child(quiet(
-            format!("Write {}", rate(activity.map(|a| a.written))),
-            theme,
-        ))
-}
-
-fn battery_detail(battery: Battery) -> String {
-    let (state, minutes, end) = match battery.power {
-        Power::Charging { minutes_to_full } => ("Charging", minutes_to_full, "to full"),
-        Power::OnBattery { minutes_left } => ("On battery", minutes_left, "left"),
-        Power::PluggedIn => ("Plugged in", None, ""),
-    };
-    minutes.map_or_else(
-        || state.to_owned(),
-        |m| format!("{state}, {} {end}", format::minutes(m)),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_battery_says_what_it_is_doing() {
-        let detail = |power| {
-            battery_detail(Battery {
-                percent: 50.0,
-                power,
-            })
-        };
-        let minutes_left = Some(125);
-        assert_eq!(
-            detail(Power::OnBattery { minutes_left }),
-            "On battery, 2 h 5 min left"
-        );
-        let minutes_to_full = None;
-        assert_eq!(detail(Power::Charging { minutes_to_full }), "Charging");
-    }
 }

@@ -1,4 +1,5 @@
 use std::io;
+use std::net::{IpAddr, UdpSocket};
 use std::time::Instant;
 
 use crate::rate::RateMeter;
@@ -19,6 +20,7 @@ struct Interface {
 
 pub struct NetworkMeter {
     source: source::Interfaces,
+    totals: Option<[u64; 2]>,
     rates: RateMeter<String>,
 }
 
@@ -26,17 +28,36 @@ impl NetworkMeter {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
             source: source::Interfaces::new()?,
+            totals: None,
             rates: RateMeter::new(),
         })
     }
 
     pub fn read(&mut self, now: Instant) -> io::Result<Option<Traffic>> {
         let counted = counted(self.source.read()?);
+        let total = |direction: usize| counted.iter().map(|i| i.bytes[direction]).sum();
+        self.totals = Some([total(0), total(1)]);
         let rates = self
             .rates
             .update(now, counted.into_iter().map(|i| (i.name, i.bytes)));
         Ok(rates.map(|[down, up]| Traffic { down, up }))
     }
+
+    /// Bytes received and sent since the system started, as of the last read.
+    pub fn totals(&self) -> Option<[u64; 2]> {
+        self.totals
+    }
+}
+
+/// This machine's address on the network it reaches the internet through, which is a VPN's own
+/// while one takes all traffic. `None` when offline.
+pub fn local_address() -> Option<IpAddr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    // Sends nothing: connecting a UDP socket only picks the route. The address is one reserved
+    // for documentation.
+    socket.connect("192.0.2.1:9").ok()?;
+    let address = socket.local_addr().ok()?.ip();
+    (!address.is_unspecified()).then_some(address)
 }
 
 /// Traffic on a virtual adapter (VPN, WSL, a bridge) also crosses a hardware one, so counting both

@@ -22,6 +22,13 @@ pub fn read() -> Option<Battery> {
     source::read()
 }
 
+/// The percentage left while running on battery.
+pub fn percent_on_battery() -> Option<f32> {
+    read()
+        .filter(|b| matches!(b.power, Power::OnBattery { .. }))
+        .map(|b| b.percent)
+}
+
 #[cfg(target_os = "macos")]
 mod source {
     use objc2_core_foundation::{

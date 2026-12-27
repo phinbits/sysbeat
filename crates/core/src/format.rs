@@ -1,5 +1,10 @@
 //! Text for rates and sizes.
 
+/// "24 ms".
+pub fn latency(latency: std::time::Duration) -> String {
+    format!("{} ms", (latency.as_secs_f64() * 1e3).round().max(1.0))
+}
+
 /// Bytes per second: "0 B/s", "23 KB/s", "2.9 MB/s".
 pub fn rate(bytes_per_second: f64) -> String {
     const UNITS: [&str; 4] = ["B/s", "KB/s", "MB/s", "GB/s"];
@@ -29,12 +34,41 @@ pub fn memory(used: u64, total: u64) -> String {
 
 /// "312 of 494 GB", counted the way Finder and File Explorer each count.
 pub fn disk(used: u64, total: u64) -> String {
+    format!("{:.0} of {:.0} GB", disk_gb(used), disk_gb(total))
+}
+
+/// "182 GB", counted likewise.
+pub fn disk_size(bytes: u64) -> String {
+    format!("{:.0} GB", disk_gb(bytes))
+}
+
+fn disk_gb(bytes: u64) -> f64 {
     let gb = if cfg!(target_os = "macos") {
         1e9
     } else {
         (1u64 << 30) as f64
     };
-    format!("{:.0} of {:.0} GB", used as f64 / gb, total as f64 / gb)
+    bytes as f64 / gb
+}
+
+/// "2.4 GB", "116 MB", counted the way memory is sold.
+pub fn size(bytes: u64) -> String {
+    let mb = bytes as f64 / (1u64 << 20) as f64;
+    if mb < 999.5 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
+    }
+}
+
+/// "3 d 4 h", or as `minutes` within a day.
+pub fn uptime(seconds: u64) -> String {
+    let minutes_up = (seconds / 60) as u32;
+    match (minutes_up / 1440, minutes_up % 1440 / 60) {
+        (0, _) => minutes(minutes_up),
+        (d, 0) => format!("{d} d"),
+        (d, h) => format!("{d} d {h} h"),
+    }
 }
 
 /// "45 min", "2 h 5 min".
@@ -71,5 +105,10 @@ mod tests {
     fn sizes_and_times_read_naturally() {
         assert_eq!(memory(6 << 30, 16 << 30), "6.0 of 16 GB");
         assert_eq!([45, 120, 125].map(minutes), ["45 min", "2 h", "2 h 5 min"]);
+        assert_eq!([116 << 20, 2458 << 20].map(size), ["116 MB", "2.4 GB"]);
+        assert_eq!(
+            [300, 86400, 273600].map(uptime),
+            ["5 min", "1 d", "3 d 4 h"]
+        );
     }
 }
