@@ -13,12 +13,15 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main finishes, as only then its cache is saved for all others.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   # Pinned, as a new version may bring new lints.
   RUST: 1.101.0
   CARGO_TERM_COLOR: always
+  # Without debug information it compiles faster, and the cache is smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
   format:
@@ -48,6 +51,8 @@ jobs:
           rustup toolchain install "$RUST" --profile minimal --component clippy
           rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
 
