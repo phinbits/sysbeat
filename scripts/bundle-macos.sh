@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 cargo build --release -p sysbeat
 version=$(cargo pkgid -p sysbeat | sed 's/.*[#@]//')
 app=target/release/Sysbeat.app
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp crates/app/icon/sysbeat.icns "$app/Contents/Resources/"
 # As a new file: macOS ends a running copy whose program changes under it.
 cp target/release/sysbeat "$app/Contents/MacOS/sysbeat.new"
 mv -f "$app/Contents/MacOS/sysbeat.new" "$app/Contents/MacOS/sysbeat"
@@ -18,6 +19,7 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleIdentifier</key><string>dev.sysbeat.app</string>
     <key>CFBundleName</key><string>Sysbeat</string>
     <key>CFBundleExecutable</key><string>sysbeat</string>
+    <key>CFBundleIconFile</key><string>sysbeat</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>LSUIElement</key><true/>

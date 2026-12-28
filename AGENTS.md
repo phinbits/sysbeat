@@ -93,7 +93,11 @@ lints.
 - macOS: `scripts/bundle-macos.sh` makes `target/release/Sysbeat.app`. Launch at login only works
   from this bundle, not from the bare binary.
 - Windows: `cargo build --release -p sysbeat --target x86_64-pc-windows-gnu`. `build.rs` adds the
-  manifest, without which Windows refuses the taskbar strip.
+  icon and the manifest, without which Windows refuses the taskbar strip.
+- The icon is drawn in `crates/app/icon/`. After a change, make both icon files again by hand:
+  - `sysbeat.icns`: `icon-16.svg` for 16 pt (16 and 32 px), `icon.svg` for the rest.
+  - `sysbeat.ico`: `icon-16.svg` up to 24 px, `icon.svg` from 32 px. Set the `viewBox` of both to
+    `42 42 428 428` first, as Windows icons have less margin.
 
 ## Rules
 
