@@ -24,7 +24,7 @@ use windows_sys::core::{PCWSTR, w};
 
 use crate::away::{self, Away};
 use crate::surface::present;
-use crate::taskbar::{Taskbar, height, is_light};
+use crate::taskbar::{Taskbar, child, height, is_light};
 
 const HOST_CLASS: PCWSTR = w!("SysbeatStripHost");
 const STRIP_CLASS: PCWSTR = w!("SysbeatStrip");
@@ -89,6 +89,12 @@ impl Strip {
     /// Whether the taskbar has it. Not when docked left or right.
     pub fn is_placed(&self) -> bool {
         self.placed.load(Ordering::Relaxed)
+    }
+
+    /// Its part of the screen, while the taskbar has it.
+    pub fn rect(&self) -> Option<ScreenRect> {
+        let taskbar = Taskbar::find().filter(|_| self.is_placed())?;
+        child(taskbar.hwnd, STRIP_CLASS).map(screen_rect)
     }
 
     fn post(&self, message: u32) {
@@ -217,14 +223,11 @@ fn follow_taskbar(host: HWND, on: bool) {
 unsafe extern "system" fn strip_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_LBUTTONUP | WM_RBUTTONUP => {
-            let mut r = RECT::default();
-            // SAFETY: `r` is a valid out pointer.
-            unsafe { GetWindowRect(hwnd, &mut r) };
+            let bounds = screen_rect(hwnd);
             ON_CLICK.with_borrow(|on_click| {
                 if let Some(on_click) = on_click {
                     // The low word is the pointer's x within the strip, signed.
-                    let x = r.left + i32::from(l as i16);
-                    let bounds = [r.left, r.top, r.right - r.left, r.bottom - r.top];
+                    let x = bounds[0] + i32::from(l as i16);
                     on_click((message == WM_LBUTTONUP).then_some(x), bounds, scale(hwnd));
                 }
             });
@@ -234,6 +237,13 @@ unsafe extern "system" fn strip_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         // SAFETY: forwards the arguments unchanged.
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
+}
+
+fn screen_rect(hwnd: HWND) -> ScreenRect {
+    let mut r = RECT::default();
+    // SAFETY: `r` is a valid out pointer.
+    unsafe { GetWindowRect(hwnd, &mut r) };
+    [r.left, r.top, r.right - r.left, r.bottom - r.top]
 }
 
 /// Pixels per point.

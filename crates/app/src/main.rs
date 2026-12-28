@@ -7,6 +7,8 @@ mod catalog;
 mod chart;
 mod controls;
 mod facts;
+#[cfg(not(target_os = "macos"))]
+mod ico;
 mod icons;
 mod login;
 mod monitor;
@@ -34,13 +36,13 @@ use std::sync::Arc;
 
 use rune::prefs::Prefs;
 use rune::{
-    AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, ResizeAnchor, RunOptions, WindowOptions,
-    WindowSpec,
+    AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, RunOptions, WindowOptions, WindowSpec,
 };
 use sysbeat_core::{Click, GaugeRenderer, ScreenRect};
 
 use facts::Facts;
 use monitor::{Listener, Monitor};
+use placement::Spot;
 use popup::{Page, Popup};
 use profiles::Profiles;
 use surfaces::Surfaces;
@@ -127,12 +129,6 @@ fn popup_app(monitor: Monitor, profiles: Profiles) -> App<Popup> {
     app.init(move || Popup::new(monitor, profiles, handle))
         .windowless()
         .fit_content_height()
-        // The edge nearest the icon stays put when the content grows.
-        .resize_anchor(if cfg!(target_os = "macos") {
-            ResizeAnchor::Top
-        } else {
-            ResizeAnchor::Bottom
-        })
         // A small popup redrawn every few seconds: the GPU renderer tripled its memory on macOS.
         .cpu_first(CpuFirst::Only)
         .on_focus(popup::on_focus)
@@ -174,8 +170,12 @@ fn start(
     popup.update({
         let (window, indicator) = (popup.clone(), surfaces.indicator.clone());
         let (monitor, taskbar) = (monitor.clone(), surfaces.taskbar.clone());
+        let strip = taskbar.clone();
         move |popup, _| {
-            popup.on_reopen(move || open_popup(&window, Page::Overview, indicator.rect()));
+            popup.on_reopen(move || {
+                let anchor = indicator.rect().or_else(|| strip.rect());
+                open_popup(&window, Page::Overview, anchor);
+            });
             popup.on_quit(move || {
                 monitor.stop();
                 taskbar.stop();
@@ -216,27 +216,15 @@ fn toggler(popup: &AppHandle<Popup>) -> impl Fn(Click) + Send + Sync + 'static {
 /// Without an anchor it opens in the corner where its icon would be.
 fn open_popup(popup: &AppHandle<Popup>, page: Page, anchor: Option<ScreenRect>) {
     let window = popup.clone();
-    popup.update(move |state, _| {
+    popup.update(move |state, tx| {
         state.show(page);
-        let height = state.height();
-        let beside = anchor.and_then(|a| popup_origin(a, height));
-        let corner = || placement::corner((popup::WIDTH, height));
-        if let Some((origin, scale)) = beside.or_else(corner) {
-            placement::move_to(&window, origin, scale);
+        let size = (popup::WIDTH, state.height());
+        let beside = anchor.and_then(|a| Spot::beside(a, size));
+        if let Some(spot) = beside.or_else(|| Spot::in_corner(size)) {
+            placement::place((&window, tx), &spot, size);
         }
         if !window.is_visible() {
             window.open();
         }
     });
-}
-
-fn popup_origin(anchor: ScreenRect, height: f32) -> Option<((i32, i32), f64)> {
-    const GAP: f64 = 6.0;
-    let display = placement::display_at(anchor)?;
-    let (x, y) = display.position;
-    let bounds = [x, y, display.size.0 as i32, display.size.1 as i32];
-    let px = |points: f64| (points * display.scale).round() as i32;
-    let size = [px(popup::WIDTH.into()), px(height.into())];
-    let origin = placement::popup_origin(anchor, bounds, size, px(GAP));
-    Some((origin, display.scale))
 }

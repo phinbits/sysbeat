@@ -9,7 +9,7 @@ use sysbeat_core::Gauge;
 
 use crate::settings::{Place, Settings};
 use crate::taskbar::{Bar, Taskbar};
-use crate::tray::Indicator;
+use crate::tray::{Form, Indicator};
 use crate::widget::{self, Widget};
 
 /// How long the gauges must be missing from the menu bar or taskbar before the widget stands in.
@@ -48,11 +48,6 @@ impl Surfaces {
     /// Returns whether anyone can see the gauges.
     pub fn show(&self, gauges: Vec<Gauge>, settings: &Settings) -> bool {
         let in_bar = settings.place != Place::Floating;
-        // With nothing to show there is still an icon to click.
-        let small = !in_bar || gauges.is_empty();
-        if let Err(error) = self.indicator.set(&gauges, small) {
-            eprintln!("sysbeat: tray icon: {error}");
-        }
         self.taskbar
             .set(if in_bar { gauges.clone() } else { Vec::new() });
         let shown = in_bar && !gauges.is_empty();
@@ -63,6 +58,10 @@ impl Surfaces {
         let no_room = shown && self.room.is_missing(bar, Instant::now());
         if self.no_room.replace(no_room) != no_room {
             (self.on_room)(no_room);
+        }
+        let form = form(shown, self.taskbar.has_strip());
+        if let Err(error) = self.indicator.set(&gauges, form) {
+            eprintln!("sysbeat: tray icon: {error}");
         }
         if gauges.is_empty() {
             self.float(None, settings);
@@ -96,6 +95,17 @@ impl Surfaces {
     }
 }
 
+/// `shown` is whether the menu bar or taskbar should have gauges. Without them there is still an icon
+/// to click. The Windows strip needs none beside it, as it opens the same pages. But the icon only
+/// goes once the strip is there.
+fn form(shown: bool, has_strip: bool) -> Form {
+    match (shown, has_strip) {
+        (false, _) => Form::Small,
+        (true, true) => Form::Hidden,
+        (true, false) => Form::Gauges,
+    }
+}
+
 /// Remembers since when the menu bar or taskbar has had no room.
 #[derive(Default)]
 struct Room {
@@ -125,6 +135,16 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn something_to_click_is_always_there() {
+        assert_eq!(form(true, true), Form::Hidden);
+        assert_eq!(form(true, false), Form::Gauges);
+        // The strip may take a moment to leave.
+        for has_strip in [false, true] {
+            assert_eq!(form(false, has_strip), Form::Small);
+        }
+    }
 
     #[test]
     fn the_widget_stands_in_only_while_there_is_no_room() {
