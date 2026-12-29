@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use sysbeat_core::{Click, Gauge, GaugeRenderer};
+use sysbeat_core::{Click, Gauge, GaugeRenderer, ScreenRect};
 
 /// How the gauges are doing in the menu bar or on the taskbar. `None` where there is no telling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +49,19 @@ impl Taskbar {
         Some(if placed { Bar::Shown } else { Bar::NoRoom })
     }
 
+    /// Whether the strip is on the taskbar, also while an app covers both.
+    pub fn has_strip(&self) -> bool {
+        let strip = self.lock();
+        strip
+            .as_ref()
+            .is_some_and(sysbeat_taskbar::Strip::is_placed)
+    }
+
+    /// The strip's part of the screen, while the taskbar has it.
+    pub fn rect(&self) -> Option<ScreenRect> {
+        self.lock().as_ref()?.rect()
+    }
+
     /// Whether an app covers the taskbar, and so shouldn't have a widget on top either.
     pub fn is_covered(&self) -> bool {
         sysbeat_taskbar::full_screen_app()
@@ -87,6 +100,15 @@ impl Taskbar {
     }
 
     pub fn set(&self, _gauges: Vec<Gauge>) {}
+
+    pub fn has_strip(&self) -> bool {
+        false
+    }
+
+    /// There is no strip.
+    pub fn rect(&self) -> Option<ScreenRect> {
+        None
+    }
 
     #[cfg(target_os = "macos")]
     pub fn state(&self) -> Option<Bar> {

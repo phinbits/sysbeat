@@ -94,7 +94,7 @@ pub(crate) fn height(r: &RECT) -> i32 {
     r.bottom - r.top
 }
 
-fn child(parent: HWND, class: PCWSTR) -> Option<HWND> {
+pub(crate) fn child(parent: HWND, class: PCWSTR) -> Option<HWND> {
     // SAFETY: `class` is a static wide string.
     let hwnd = unsafe { FindWindowExW(parent, null_mut(), class, null()) };
     (!hwnd.is_null()).then_some(hwnd)

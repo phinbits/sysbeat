@@ -1,17 +1,30 @@
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use rune::{Tray, TrayError, TrayEvent, TrayIcon, TraySpec};
 use sysbeat_core::{Click, Gauge, GaugeRenderer, ScreenRect};
 
 /// The menu bar item on macOS, the notification icon elsewhere.
 pub struct Indicator {
-    tray: Tray,
+    /// `None` while hidden.
+    tray: Mutex<Option<Tray>>,
     renderer: Arc<GaugeRenderer>,
+    actions: Actions,
     shown: Mutex<Shown>,
+    /// For what the tray calls.
+    me: Weak<Self>,
 }
 
-/// The gauges, and whether as a small icon only.
-type Shown = (Vec<Gauge>, bool);
+type Shown = (Vec<Gauge>, Form);
+
+/// What the indicator looks like. Off macOS it is the app's icon whenever it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    Gauges,
+    /// Leaves out what a floating widget shows already.
+    Small,
+    /// While the Windows taskbar has the strip, which opens the same pages.
+    Hidden,
+}
 
 #[derive(Clone)]
 pub struct Actions {
@@ -21,95 +34,117 @@ pub struct Actions {
 }
 
 impl Indicator {
+    /// It shows from the start, as there may be nothing else to click.
     pub fn new(
         renderer: Arc<GaugeRenderer>,
         gauges: Vec<Gauge>,
         actions: Actions,
     ) -> Result<Arc<Self>, TrayError> {
-        let spec = TraySpec::new(crate::APP_ID, "Sysbeat", icon(&renderer, &gauges, true))
-            .tooltip(tooltip(&gauges));
-        let slot: Arc<OnceLock<Arc<Self>>> = Arc::default();
-        let from_event = slot.clone();
-        let rect = {
-            let slot = slot.clone();
-            move || slot.get().and_then(|i| i.tray.rect())
-        };
-        let tray = Tray::new(spec, move |event| match event {
-            TrayEvent::Activate { .. } => {
-                if let Some((indicator, rect)) = from_event.get().zip(rect()) {
-                    let click = click(rect, &indicator.lock());
-                    (actions.open)(click);
-                }
-            }
-            // A right-click. Rune would show a menu next, but there is none.
-            TrayEvent::MenuOpened => {
-                if let Some(rect) = rect() {
-                    (actions.open)(Click::on_all(rect));
-                }
-            }
-            _ => {}
-        })?;
-        let indicator = Arc::new(Self {
-            tray,
+        // macOS lets only the main thread make it, and that is here.
+        let form = Form::Small;
+        let indicator = Arc::new_cyclic(|me| Self {
+            tray: Mutex::default(),
             renderer,
-            shown: Mutex::new((gauges, true)),
+            actions,
+            shown: Mutex::new((gauges.clone(), form)),
+            me: me.clone(),
         });
-        Ok(slot.get_or_init(|| indicator).clone())
+        indicator.update(&gauges, form)?;
+        Ok(indicator)
     }
 
-    /// The icon's part of the screen, if the system has it.
+    /// The icon's part of the screen, if it shows and the system has it.
     pub fn rect(&self) -> Option<ScreenRect> {
-        self.tray.rect()
+        lock(&self.tray).as_ref()?.rect()
     }
 
-    /// Redraws only when a displayed value changed. `small` leaves out what a floating widget
-    /// shows already. Callable from any thread.
-    pub fn set(&self, gauges: &[Gauge], small: bool) -> Result<(), TrayError> {
-        let mut shown = self.lock();
-        if shown.0 == gauges && shown.1 == small {
+    /// Redraws only when a displayed value changed. Callable from any thread.
+    pub fn set(&self, gauges: &[Gauge], form: Form) -> Result<(), TrayError> {
+        let mut shown = lock(&self.shown);
+        if shown.0 == gauges && shown.1 == form {
             return Ok(());
         }
-        self.tray.set_icon(icon(&self.renderer, gauges, small))?;
-        self.tray.set_tooltip(tooltip(gauges));
-        *shown = (gauges.to_vec(), small);
+        self.update(gauges, form)?;
+        *shown = (gauges.to_vec(), form);
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Shown> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    fn update(&self, gauges: &[Gauge], form: Form) -> Result<(), TrayError> {
+        if form == Form::Hidden {
+            // Dropped without the lock: that waits for the tray's thread, which may want it.
+            let tray = lock(&self.tray).take();
+            drop(tray);
+            return Ok(());
+        }
+        let mut tray = lock(&self.tray);
+        let Some(tray) = &*tray else {
+            *tray = Some(self.make(gauges, form)?);
+            return Ok(());
+        };
+        #[cfg(target_os = "macos")]
+        tray.set_icon(icon(&self.renderer, gauges, form)?)?;
+        tray.set_tooltip(tooltip(gauges));
+        Ok(())
     }
-}
 
-/// Rune doesn't tell where in the item the click was, but the pointer is still there. It isn't
-/// when the item was pressed by keyboard or VoiceOver, which means all of it.
-#[cfg(target_os = "macos")]
-fn click(rect: ScreenRect, (gauges, small): &Shown) -> Click {
-    let scale = crate::placement::display_at(rect).map_or(1.0, |d| d.scale);
-    let x = (rune_objc::app_kit::NSEvent::mouse_location().x * scale).round() as i32;
-    if !small && (rect[0]..rect[0] + rect[2]).contains(&x) {
-        Click::at(x, rect, (gauges, scale as f32))
-    } else {
+    fn make(&self, gauges: &[Gauge], form: Form) -> Result<Tray, TrayError> {
+        let icon = icon(&self.renderer, gauges, form)?;
+        let spec = TraySpec::new(crate::APP_ID, "Sysbeat", icon).tooltip(tooltip(gauges));
+        let me = self.me.clone();
+        Tray::new(spec, move |event| {
+            if let Some(indicator) = me.upgrade() {
+                indicator.hear(&event);
+            }
+        })
+    }
+
+    fn hear(&self, event: &TrayEvent) {
+        let click = match event {
+            TrayEvent::Activate { .. } => Self::click,
+            // A right-click. Rune would show a menu next, but there is none.
+            TrayEvent::MenuOpened => |_: &Self, rect| Click::on_all(rect),
+            _ => return,
+        };
+        if let Some(rect) = self.rect() {
+            (self.actions.open)(click(self, rect));
+        }
+    }
+
+    /// Rune doesn't tell where in the item the click was, but the pointer is still there. It isn't
+    /// when the item was pressed by keyboard or VoiceOver, which means all of it.
+    #[cfg(target_os = "macos")]
+    fn click(&self, rect: ScreenRect) -> Click {
+        let (gauges, form) = &*lock(&self.shown);
+        let scale = crate::placement::display_at(rect).map_or(1.0, |d| d.scale);
+        let x = (rune_objc::app_kit::NSEvent::mouse_location().x * scale).round() as i32;
+        if *form == Form::Gauges && (rect[0]..rect[0] + rect[2]).contains(&x) {
+            Click::at(x, rect, (gauges, scale as f32))
+        } else {
+            Click::on_all(rect)
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn click(&self, rect: ScreenRect) -> Click {
         Click::on_all(rect)
     }
 }
 
-/// The bars are too small to aim at.
-#[cfg(not(target_os = "macos"))]
-fn click(rect: ScreenRect, _shown: &Shown) -> Click {
-    Click::on_all(rect)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Labels, values and bars, or when `small` just bars, tinted by macOS to suit the menu bar.
+/// Labels, values and bars, or when small just bars, tinted by macOS to suit the menu bar.
 #[cfg(target_os = "macos")]
-fn icon(renderer: &GaugeRenderer, gauges: &[Gauge], small: bool) -> TrayIcon {
+fn icon(renderer: &GaugeRenderer, gauges: &[Gauge], form: Form) -> Result<TrayIcon, TrayError> {
     const POINTS: f32 = 22.0;
     const SMALL: f32 = 16.0;
-    if small {
+    if form == Form::Small {
         let [one, two] = [1.0, 2.0].map(|scale| {
             let size = (SMALL * scale) as u32;
             renderer.icon(gauges, size, [0; 3])
         });
-        return template([one, two], (SMALL, SMALL));
+        return Ok(template([one, two], (SMALL, SMALL)));
     }
     let [one, two] = [1.0f32, 2.0].map(|scale| {
         let height = (POINTS * scale) as u32;
@@ -123,7 +158,7 @@ fn icon(renderer: &GaugeRenderer, gauges: &[Gauge], small: bool) -> TrayIcon {
         )
     });
     let width = two.width as f32 / 2.0;
-    template([one, two], (width, POINTS))
+    Ok(template([one, two], (width, POINTS)))
 }
 
 /// An image at one and two pixels per point.
@@ -135,14 +170,37 @@ fn template([one, two]: [sysbeat_core::Image; 2], (width, height): (f32, f32)) -
         .template(true)
 }
 
-/// Bars only: other trays give an icon a small square. The blue reads on light and dark.
+/// The app's icon in each size of its file, from which the system picks.
 #[cfg(not(target_os = "macos"))]
-fn icon(renderer: &GaugeRenderer, gauges: &[Gauge], _small: bool) -> TrayIcon {
-    let image = renderer.icon(gauges, 32, [64, 140, 255]);
-    TrayIcon::rgba(image.width, image.height, image.rgba)
+fn icon(_: &GaugeRenderer, _: &[Gauge], _: Form) -> Result<TrayIcon, TrayError> {
+    tray_images()
+        .map(|(_, png)| TrayIcon::from_png(png))
+        .reduce(|all, image| Ok(all?.with_representation(image?)))
+        .expect("the file has images")
+}
+
+/// The widths and PNGs of the app's icon that a tray may need.
+#[cfg(not(target_os = "macos"))]
+fn tray_images() -> impl Iterator<Item = (u8, &'static [u8])> {
+    let images = crate::ico::images(include_bytes!("../icon/sysbeat.ico"));
+    // A width of 0 means 256, which no tray needs.
+    let images = images.map(|(entry, png)| (entry[0], png));
+    images.filter(|(width, _)| *width != 0)
 }
 
 pub fn tooltip(gauges: &[Gauge]) -> String {
     let parts: Vec<String> = gauges.iter().map(Gauge::describe).collect();
     parts.join("  ")
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logo_has_an_image_for_every_tray_size() {
+        let widths: Vec<u8> = tray_images().map(|(width, _)| width).collect();
+        assert_eq!(widths, [16, 20, 24, 32, 40, 48, 64]);
+        assert!(tray_images().all(|(_, png)| TrayIcon::from_png(png).is_ok()));
+    }
 }

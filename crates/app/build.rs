@@ -4,6 +4,9 @@ use std::path::Path;
 use std::process::Command;
 use std::{env, fs};
 
+#[path = "src/ico.rs"]
+mod ico;
+
 const MANIFEST: &str = "windows.manifest";
 const ICON: &str = "icon/sysbeat.ico";
 
@@ -60,15 +63,11 @@ fn link_gnu(manifest: &Path, icon: &Path, out: &Path) {
 fn compile_icon(ico: &[u8]) -> Vec<u8> {
     const IMAGE: u16 = 3;
     const GROUP: u16 = 14;
-    let count = u16::from_le_bytes([ico[4], ico[5]]);
     let mut group = ico[..6].to_vec();
     // An empty resource marks the format.
     let mut res = resource(0, 0, &[]);
-    for id in 1..=count {
-        let entry = &ico[6 + 16 * usize::from(id - 1)..][..16];
-        let [size, start] =
-            [8, 12].map(|at| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as usize);
-        res.extend(resource(IMAGE, id, &ico[start..start + size]));
+    for (id, (entry, image)) in (1..).zip(ico::images(ico)) {
+        res.extend(resource(IMAGE, id, image));
         // Like in the file, but with the image's id for its position.
         group.extend(&entry[..12]);
         group.extend(id.to_le_bytes());

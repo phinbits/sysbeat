@@ -6,8 +6,6 @@ a floating widget. A click opens charts and details.
 It is made to be cheap to leave running: it only reads what you turned on and can see, and it rests
 while the screen is locked or the displays are off.
 
-> The Windows version passes its tests and starts, but nobody has tried it on a real desktop yet.
-
 ## What it shows
 
 | Module | Gauge | Its panel adds |

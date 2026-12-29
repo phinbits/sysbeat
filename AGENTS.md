@@ -16,7 +16,7 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
   [Rune](https://github.com/anomalyco/rune), the UI framework, which is still pre-release.
 
 One thread samples (`worker.rs`) and pushes gauges to `surfaces.rs`, which shows them where the user
-chose: the tray icon and the strip, or the floating widget (`widget.rs`). It shares what it read
+chose: the menu bar item or the taskbar strip, or the floating widget (`widget.rs`). It shares what it read
 with the popup through `monitor.rs`.
 
 ## Modules
@@ -112,8 +112,9 @@ lints.
 - The app contacts two outside servers: one tells the public IP, the other's answer time is the
   latency. Both only while the network panel is open, and each has a switch. Never add a request that
   runs in the background.
-- The tray icon stays in every mode: without it, Settings and Quit could be out of reach. It has no
-  menu: a right-click opens the overview, and Quit is at the end of the settings.
+- There is always something to click: without it, Settings and Quit would be out of reach. So the tray
+  icon hides only on Windows, and only while the strip is on the taskbar. Neither has a menu:
+  a right-click opens the overview, and Quit is at the end of the settings.
 - macOS doesn't say that it hid the menu bar item. `menu_bar` looks at the item's window. It also
   tells when the whole menu bar is hidden, as in full screen, and gauges then aren't read.
 - Gauge columns are as wide as usual values need; a rare "100%" shrinks to fit. Keep the item
@@ -131,8 +132,3 @@ lints.
 - The popup draws on the CPU on purpose: Rune's GPU renderer tripled its memory on macOS.
 - Temperatures and fan control are left out: on Windows they need a kernel driver.
 - `unsafe` is for system calls only, each with a `SAFETY` comment. `crates/app` forbids it.
-
-## Not yet tried
-
-On Windows, only the tests and a 15-second start have run, both on GitHub. Nobody has seen the strip,
-the tray icon or the popup there. Remove this section once someone has.
