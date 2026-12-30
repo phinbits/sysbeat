@@ -185,71 +185,71 @@ pub struct Choices<T> {
     pub selected: T,
 }
 
+/// After the name of a setting that differs from the default.
+const CHANGED: &str = "  •";
+
+/// The name of a setting, and whether a gauge has one of its own, which is also said aloud.
+pub fn marked(label: &'static str, changed: bool, color: Color) -> El {
+    if !changed {
+        return text(label).font(BODY).color(color);
+    }
+    let said = format!("{label}, changed");
+    text(format!("{label}{CHANGED}"))
+        .label(said)
+        .font(BODY)
+        .color(color)
+}
+
 pub fn choice_row<T: Copy + PartialEq + Send + Sync + 'static>(
     choices: Choices<T>,
     paint: Paint,
     choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
 ) -> El {
-    let theme = paint.theme;
+    marked_choice_row(choices, false, paint, choose)
+}
+
+/// The choices alone, for a name that stands in another row. It is still said aloud.
+pub fn segments<T: Copy + PartialEq + Send + Sync + 'static>(
+    choices: Choices<T>,
+    paint: Paint,
+    choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
+) -> El {
     let mut segments = row()
         .role("segmented")
         .label(choices.label)
         .padding(2.0)
         .radius(radius::MD)
-        .fill(theme.control_track);
+        .fill(paint.theme.control_track);
     for (label, value) in choices.options {
         let choose = choose.clone();
         let segment = segment(label, value == choices.selected, paint);
         segments = segments.child(segment.on_press(move |popup: &mut Popup| choose(popup, value)));
+    }
+    segments
+}
+
+pub fn marked_choice_row<T: Copy + PartialEq + Send + Sync + 'static>(
+    choices: Choices<T>,
+    changed: bool,
+    paint: Paint,
+    choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
+) -> El {
+    let label = choices.label;
+    let mut segments = segments(choices, paint, choose);
+    if changed {
+        segments = segments.label(format!("{label}, changed"));
     }
     row()
         .w_full()
         .h(ROW)
         .gap(space::S2)
         .center_y()
-        .child(text(choices.label).font(BODY).color(theme.text))
+        .child(marked(label, changed, paint.theme.text))
         .child(spacer())
         .child(segments)
 }
 
-/// One of several switches in a row.
-pub struct Chip {
-    pub label: &'static str,
-    pub on: bool,
-    pub enabled: bool,
-    pub press: Box<dyn Fn(&mut Popup) + Send + Sync>,
-}
-
-/// Any number of them can be on, so unlike the segments of a `choice_row` they stand apart.
-pub fn chip_row(label: &'static str, chips: Vec<Chip>, paint: Paint) -> El {
-    let chips = chips.into_iter().map(|chip| {
-        let shape = segment(chip.label.to_owned(), chip.on, paint)
-            .role("switch")
-            .label(format!("{label}: {}", chip.label));
-        let shape = if chip.on {
-            // Its fill alone doesn't show on a light card.
-            shape.border(1.0, paint.theme.card_border)
-        } else {
-            shape.fill(paint.theme.control_track)
-        };
-        let press = chip.press;
-        if chip.enabled {
-            shape.on_press(move |popup: &mut Popup| press(popup))
-        } else {
-            shape.disabled(true)
-        }
-    });
-    row()
-        .w_full()
-        .h(ROW)
-        .gap(space::S2)
-        .center_y()
-        .child(text(label).font(BODY).color(paint.theme.text))
-        .child(spacer())
-        .child(row().gap(space::S1).children(chips))
-}
-
-fn segment(label: String, selected: bool, paint: Paint) -> El {
+pub(crate) fn segment(label: String, selected: bool, paint: Paint) -> El {
     let theme = paint.theme;
     let (ink, fill) = if selected {
         (theme.text, theme.indicator)

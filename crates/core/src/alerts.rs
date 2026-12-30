@@ -8,10 +8,13 @@ const HOLD: Duration = Duration::from_secs(10);
 /// How many points a reading must retreat before the same alert can come again.
 const RETREAT: f32 = 5.0;
 
+/// One gauge's readings: a module, or one of the bars a plugin reports.
+pub type Gauged = (Module, usize);
+
 /// Decides when a reading past its limit is worth telling the user, once each time.
 #[derive(Default)]
 pub struct Alerts {
-    states: HashMap<Module, State>,
+    states: HashMap<Gauged, State>,
 }
 
 enum State {
@@ -23,24 +26,25 @@ enum State {
 }
 
 impl Alerts {
-    /// The modules to tell about now, of these with their limits in percent. One whose level isn't
+    /// The gauges to tell about now, of these with their limits in percent. One whose level isn't
     /// known now, as while the user is away, isn't told about again once it is.
     pub fn check<'a>(
         &mut self,
-        readings: impl IntoIterator<Item = (Module, u8, Option<&'a Reading>)>,
+        readings: impl IntoIterator<Item = (Gauged, u8, Option<&'a Reading>)>,
         now: Instant,
-    ) -> Vec<Module> {
+    ) -> Vec<Gauged> {
         let mut old = std::mem::take(&mut self.states);
         let mut due = Vec::new();
-        for (module, limit, reading) in readings {
+        for (gauge, limit, reading) in readings {
+            let module = gauge.0;
             let Some(reading) = reading.filter(|r| module.percent(r).is_some()) else {
-                if let Some(State::Told(limit)) = old.remove(&module) {
-                    self.states.insert(module, State::Told(limit));
+                if let Some(State::Told(limit)) = old.remove(&gauge) {
+                    self.states.insert(gauge, State::Told(limit));
                 }
                 continue;
             };
             let excess = excess(module, limit, reading);
-            let state = match (old.remove(&module), excess) {
+            let state = match (old.remove(&gauge), excess) {
                 (Some(State::Told(told)), Some(excess))
                     if excess >= 0.0 || told == limit && excess > -RETREAT =>
                 {
@@ -48,7 +52,7 @@ impl Alerts {
                 }
                 (Some(State::Past { since }), Some(excess)) if excess >= 0.0 => {
                     if now.duration_since(since) >= HOLD {
-                        due.push(module);
+                        due.push(gauge);
                         State::Told(limit)
                     } else {
                         State::Past { since }
@@ -57,7 +61,7 @@ impl Alerts {
                 (None, Some(excess)) if excess >= 0.0 => State::Past { since: now },
                 _ => continue,
             };
-            self.states.insert(module, state);
+            self.states.insert(gauge, state);
         }
         due
     }
@@ -84,17 +88,17 @@ mod tests {
         let mut alerts = Alerts::default();
         let mut at = |seconds, percent| {
             let now = start + Duration::from_secs(seconds);
-            alerts.check([(Module::CPU, 90, Some(&cpu(percent)))], now)
+            alerts.check([((Module::CPU, 0), 90, Some(&cpu(percent)))], now)
         };
         assert!(at(0, 95.0).is_empty());
         assert!(at(9, 95.0).is_empty());
-        assert_eq!(at(10, 95.0), [Module::CPU]);
+        assert_eq!(at(10, 95.0), [(Module::CPU, 0)]);
         assert!(at(30, 95.0).is_empty());
         assert!(at(32, 87.0).is_empty());
         assert!(at(60, 95.0).is_empty());
         assert!(at(62, 80.0).is_empty());
         assert!(at(64, 95.0).is_empty());
-        assert_eq!(at(74, 95.0), [Module::CPU]);
+        assert_eq!(at(74, 95.0), [(Module::CPU, 0)]);
     }
 
     #[test]
@@ -103,13 +107,13 @@ mod tests {
         let mut alerts = Alerts::default();
         let mut at = |seconds, limit, percent| {
             let now = start + Duration::from_secs(seconds);
-            alerts.check([(Module::CPU, limit, Some(&cpu(percent)))], now)
+            alerts.check([((Module::CPU, 0), limit, Some(&cpu(percent)))], now)
         };
         at(0, 80, 88.0);
-        assert_eq!(at(10, 80, 88.0), [Module::CPU]);
+        assert_eq!(at(10, 80, 88.0), [(Module::CPU, 0)]);
         assert!(at(12, 90, 88.0).is_empty());
         assert!(at(14, 90, 95.0).is_empty());
-        assert_eq!(at(24, 90, 95.0), [Module::CPU]);
+        assert_eq!(at(24, 90, 95.0), [(Module::CPU, 0)]);
         assert!(at(40, 80, 95.0).is_empty(), "told already");
     }
 
@@ -121,7 +125,7 @@ mod tests {
             let now = start + Duration::from_secs(seconds);
             assert!(
                 alerts
-                    .check([(Module::CPU, 90, Some(&cpu(percent)))], now)
+                    .check([((Module::CPU, 0), 90, Some(&cpu(percent)))], now)
                     .is_empty()
             );
         }
@@ -133,12 +137,12 @@ mod tests {
         let mut alerts = Alerts::default();
         let mut at = |seconds, reading: Option<Reading>| {
             let now = start + Duration::from_secs(seconds);
-            alerts.check([(Module::CPU, 90, reading.as_ref())], now)
+            alerts.check([((Module::CPU, 0), 90, reading.as_ref())], now)
         };
         assert!(at(0, Some(cpu(95.0))).is_empty());
         assert!(at(2, None).is_empty());
         assert!(at(60, Some(cpu(95.0))).is_empty());
-        assert_eq!(at(70, Some(cpu(95.0))), [Module::CPU]);
+        assert_eq!(at(70, Some(cpu(95.0))), [(Module::CPU, 0)]);
         assert!(at(72, None).is_empty());
         assert!(at(90, Some(Reading::percent(None))).is_empty());
         assert!(at(92, Some(cpu(95.0))).is_empty());
@@ -156,5 +160,20 @@ mod tests {
         };
         assert_eq!(past(false), Some(5.0));
         assert_eq!(past(true), None);
+    }
+    #[test]
+    fn each_gauge_of_a_module_is_told_about_once() {
+        let start = Instant::now();
+        let mut alerts = Alerts::default();
+        let mut at = |seconds, levels: [f32; 2]| {
+            let now = start + Duration::from_secs(seconds);
+            let readings = levels.map(cpu);
+            let gauges = readings.iter().enumerate();
+            alerts.check(gauges.map(|(i, r)| ((Module::CPU, i), 90, Some(r))), now)
+        };
+        at(0, [95.0, 10.0]);
+        assert_eq!(at(10, [95.0, 10.0]), [(Module::CPU, 0)]);
+        at(12, [95.0, 95.0]);
+        assert_eq!(at(22, [95.0, 95.0]), [(Module::CPU, 1)]);
     }
 }

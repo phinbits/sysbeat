@@ -63,6 +63,8 @@ impl Surfaces {
         if let Err(error) = self.indicator.set(&gauges, form) {
             eprintln!("sysbeat: tray icon: {error}");
         }
+        #[cfg(target_os = "macos")]
+        self.follow_appearance(&gauges, form);
         if gauges.is_empty() {
             self.float(None, settings);
             return false;
@@ -80,6 +82,20 @@ impl Surfaces {
                 Place::Bar => bar.is_none_or(|bar| bar == Bar::Shown),
                 Place::Floating => false,
             }
+    }
+
+    /// Colored gauges aren't tinted by macOS, so look with every reading what the menu bar is
+    /// like. The widget's app is what gets to the main thread.
+    #[cfg(target_os = "macos")]
+    fn follow_appearance(&self, gauges: &[Gauge], form: Form) {
+        if form != Form::Gauges || !gauges.iter().any(Gauge::is_colored) {
+            return;
+        }
+        let indicator = self.indicator.clone();
+        self.widget.update_if(move |_, _| {
+            indicator.follow_appearance();
+            false
+        });
     }
 
     /// Shows the widget with these gauges, or hides it.

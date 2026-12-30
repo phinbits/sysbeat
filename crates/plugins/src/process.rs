@@ -1,7 +1,14 @@
 //! A command that is stopped together with whatever it started.
 
 use std::io;
-use std::process::{Child, ChildStdout, Command, ExitStatus};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus};
+
+/// Without it, a console window would show for a moment.
+#[cfg(windows)]
+pub fn hide_window(command: &mut Command) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+}
 
 pub struct Process {
     child: Child,
@@ -56,8 +63,7 @@ impl Process {
 impl Process {
     /// Starts it in a job of its own, without a console window.
     pub fn start(command: &mut Command) -> io::Result<Self> {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+        hide_window(command);
         let job = windows::Job::new()?;
         let mut child = command.spawn()?;
         // What it starts before this line stays outside, but it has hardly begun.
@@ -83,6 +89,10 @@ impl Process {
 }
 
 impl Process {
+    pub fn input(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
     pub fn output(&mut self) -> Option<ChildStdout> {
         self.child.stdout.take()
     }

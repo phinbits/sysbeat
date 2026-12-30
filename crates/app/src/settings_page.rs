@@ -3,13 +3,14 @@
 use std::time::Duration;
 
 use rune::tok::{radius, space, type_};
-use rune::{El, col, row, spacer, text};
+use rune::{El, col, row, text};
+use sysbeat_core::Module;
 
 use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch, switch_row};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
 use crate::settings::{Choice, INTERVALS, Place};
-use crate::{bars_page, icons, login};
+use crate::{default_style_page, icons, login, plugins_page};
 
 /// A line that explains what is below it.
 pub const HINT: f32 = 24.0;
@@ -21,22 +22,27 @@ pub fn height(popup: &Popup) -> f32 {
     } else {
         0.0
     };
-    HINT + ROW * (popup.settings.modules.len() + 7) as f32 + warning
+    HINT + ROW * (popup.edited().listed().len() + 7) as f32 + warning
 }
 
 pub fn view(popup: &Popup, paint: Paint) -> El {
     let settings = popup.edited();
-    let choices = &settings.modules;
+    let choices = settings.listed();
     let mut page = col()
         .key("settings")
         .w_full()
         .child(profile_row(popup, paint))
+        .child(link_row(
+            ("Default style", default_style_page::summary(&settings)),
+            paint,
+            |popup| popup.go(Page::DefaultStyle(popup.who())),
+        ))
         .child(hint(
             "Only what is on is ever read. Drag to reorder.",
             paint,
         ));
     for i in 0..choices.len() {
-        page = page.child(module_row(popup, (choices, i), paint));
+        page = page.child(module_row(popup, (&choices, i), paint));
     }
     let intervals = Choices {
         label: "Update every",
@@ -54,26 +60,22 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
         popup.change(|settings| settings.place = place);
     }))
     .children(popup.room_warning().map(|lines| warning(lines, paint)))
-    .child(link_row(
-        ("Bars", bars_page::summary(&settings)),
-        paint,
-        |popup| popup.go(Page::Bars(popup.who())),
-    ))
     .child(choice_row(intervals, paint, |popup, interval| {
         popup.change(|settings| settings.interval = interval);
     }))
     .child(login_row(popup, paint))
-    .child(plugins_row(paint))
+    .child(link_row(
+        ("Plugins", plugins_page::summary(&settings)),
+        paint,
+        |popup| popup.go(Page::Plugins(popup.who())),
+    ))
     .child(
         row()
             .h(ROW)
             .center_y()
             .child(button("Quit Sysbeat", paint, Popup::quit).ml(-space::S2)),
     )
-    .children(notes(
-        [&popup.login.note, &popup.plugin_note, &popup.save_error],
-        paint,
-    ))
+    .children(notes([&popup.login.note, &popup.save_error], paint))
 }
 
 /// Whose settings these are, which leads to the other ones.
@@ -119,33 +121,10 @@ pub fn notes<'a>(
     notes.into_iter()
 }
 
-/// A handle to drag, the name, which opens the module's options, and the switch.
+/// A handle to drag, the name, and the switch.
 fn module_row(popup: &Popup, (choices, i): (&[Choice], usize), paint: Paint) -> El {
-    let theme = paint.theme;
     let choice = choices[i];
     let module = choice.module;
-    let name = row()
-        .key(module.key)
-        .role("button")
-        .label(format!("{} options", module.name))
-        .focusable(true)
-        .h(ROW)
-        .grow(1.0)
-        .center_y()
-        .gap(space::S1)
-        .radius(radius::SM)
-        .hover(theme.hover)
-        .press(theme.press)
-        .on_press(move |popup: &mut Popup| popup.go(Page::Options(module, popup.who())))
-        .child(icons::of(module, paint))
-        .child(text(module.name).font(BODY).color(theme.text))
-        .child(text("›").font(BODY).color(theme.text_secondary));
-    let enabled = Switch {
-        key: format!("enable-{}", module.key),
-        label: module.name.to_owned(),
-        on: choice.enabled,
-        enabled: true,
-    };
     let item = Item {
         key: module.key,
         name: module.name,
@@ -153,8 +132,8 @@ fn module_row(popup: &Popup, (choices, i): (&[Choice], usize), paint: Paint) -> 
         count: choices.len(),
         moved: |popup, from, to| {
             popup.change(|settings| {
-                let [from, to] = [from, to].map(|i| settings.modules[i].module);
-                settings.move_to(from, to);
+                let listed = settings.listed();
+                settings.move_to(listed[from].module, listed[to].module);
             });
         },
     };
@@ -164,15 +143,59 @@ fn module_row(popup: &Popup, (choices, i): (&[Choice], usize), paint: Paint) -> 
         .h(ROW)
         .center_y()
         .child(reorder::handle(item, paint))
-        .child(name)
-        .child(switch(enabled, paint, move |popup| {
-            if module.command.is_some() && !choice.enabled {
-                // Its page has the same switch, beside what turning it on lets run.
-                return popup.go(Page::Options(module, popup.who()));
-            }
-            popup.change(|settings| settings.set(module, |c| c.enabled = !c.enabled));
-        }));
+        .child(name_button(module, paint))
+        .child(enabled_switch(choice, paint));
     reorder::place(line, (item, popup.lifted), paint)
+}
+
+/// The module's icon and name, which open its options.
+pub fn name_button(module: Module, paint: Paint) -> El {
+    let icon = Some(icons::of(module, paint));
+    options_button((module.key, module.name, icon), paint, move |popup| {
+        popup.go(Page::Options(module, popup.who()));
+    })
+}
+
+/// The name of something in a list, which opens its page. Its key, its name and its icon, if any.
+pub fn options_button(
+    (key, name, icon): (&'static str, &'static str, Option<El>),
+    paint: Paint,
+    press: impl Fn(&mut Popup) + Send + Sync + 'static,
+) -> El {
+    let theme = paint.theme;
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("{name} options"))
+        .focusable(true)
+        .h(ROW)
+        .grow(1.0)
+        .center_y()
+        .gap(space::S1)
+        .radius(radius::SM)
+        .hover(theme.hover)
+        .press(theme.press)
+        .on_press(press)
+        .children(icon)
+        .child(text(name).font(BODY).color(theme.text))
+        .child(text("›").font(BODY).color(theme.text_secondary))
+}
+
+pub fn enabled_switch(choice: Choice, paint: Paint) -> El {
+    let module = choice.module;
+    let enabled = Switch {
+        key: format!("enable-{}", module.key),
+        label: module.name.to_owned(),
+        on: choice.enabled,
+        enabled: true,
+    };
+    switch(enabled, paint, move |popup| {
+        if module.command.is_some() && !choice.enabled {
+            // Its page has the same switch, beside what turning it on lets run.
+            return popup.go(Page::Options(module, popup.who()));
+        }
+        popup.change(|settings| settings.set(module, |c| c.enabled = !c.enabled));
+    })
 }
 
 fn login_row(popup: &Popup, paint: Paint) -> El {
@@ -186,15 +209,4 @@ fn login_row(popup: &Popup, paint: Paint) -> El {
         let on = !popup.login.on;
         login::set(&mut popup.login, &popup.handle, on);
     })
-}
-
-/// Opens the folder that plugins go into.
-fn plugins_row(paint: Paint) -> El {
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text("Plugins").font(BODY).color(paint.theme.text))
-        .child(spacer())
-        .child(button("Open folder", paint, Popup::open_plugins).mr(-space::S2))
 }

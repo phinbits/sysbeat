@@ -37,7 +37,8 @@ pub fn page(popup: &Popup, paint: Paint) -> El {
     let theme = paint.theme;
     let sections: Vec<El> = modules(popup)
         .map(|module| {
-            let section = section(module, popup.data(module), paint);
+            let paint = tinted(popup, module, paint);
+            let section = section(module, &popup.shown(module), paint);
             if !popup.settings.choice(module).panel {
                 return section;
             }
@@ -61,6 +62,20 @@ pub fn page(popup: &Popup, paint: Paint) -> El {
         .gap(SECTION_GAP)
         .children(sections)
         .children(warning)
+}
+
+/// The paint of a module's section: its gauge's color, if it has one, for its graph.
+pub fn tinted(popup: &Popup, module: Module, paint: Paint) -> Paint {
+    let choice = popup.settings.choice(module);
+    let reading = &popup.data(module).reading;
+    let slot = choice.lead(reading);
+    let coloring = choice.style(popup.settings.style, slot).color;
+    // The rates keep their two colors, which tell them apart.
+    let tint = module
+        .tint(coloring, &choice.reading(reading, slot))
+        .filter(|_| module.unit == Unit::Percent);
+    let accent = tint.map_or(paint.accent, |color| paint.color(color));
+    Paint { accent, ..paint }
 }
 
 pub fn height(module: Module) -> f32 {

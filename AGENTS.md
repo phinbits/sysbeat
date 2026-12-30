@@ -7,8 +7,9 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
 
 - `crates/core`: what a module is, the built-in ones, and drawing gauges to an image. No UI
   framework, no window code.
-- `crates/plugins`: modules that a command of the user's own measures. No UI framework either, only
-  Rune's JSON parser.
+- `crates/plugins`: modules that a command measures: the user's own, and the bundled ones. No UI
+  framework either, only Rune's JSON parser.
+- `plugins/`: the `plugin.json` of each bundled plugin, embedded into the app.
 - `crates/taskbar`: the strip on the Windows taskbar, on plain Win32, and on macOS the check whether
   the menu bar has room for the item. On both, whether the user is away.
   From Rune only its Objective-C bindings. Empty on other platforms.
@@ -24,11 +25,12 @@ with the popup through `monitor.rs`.
 A module is one file in `crates/core/src/modules/` and a line in `modules.rs`. It has:
 
 - An `Info`: a constant description with its name and icon, the parts its gauge can have, its own
-  switches (`toggles`), alert limits, and how the overview draws it. The settings pages, the overview, the
+  switches (`toggles`), the bars a plugin reports (`bars`) and its own `options`, how often a plugin
+  runs (`every`), alert limits, and how the overview draws it. The settings pages, the overview, the
   panel, gauges and alerts all work from that. None of them may ask which module it is: when one
   needs something special, describe it in `Info`.
-- A `Meter`, which measures. It is started when something first needs the module and dropped 30
-  seconds after nothing does.
+- A `Meter`, which measures. It is started when something first needs the module, told to `rest` when
+  nothing does, and dropped 30 seconds later.
 
 `Need::of` in `monitor.rs` decides what a module is read for: a gauge in sight, an alert, the open
 popup, or "Read: Always". While the screen is locked or the displays are off (`away.rs`), only the
@@ -36,6 +38,35 @@ last counts, so there are no alerts either. Without a need it isn't read, and wi
 Keep it so: new work goes behind a need. What costs more goes further in: `Ask::full` is for what
 only the overview shows, `details` for what only the open panel does, and a toggle for what not
 everyone wants.
+
+## Gauges
+
+`gauge.rs` says what a gauge shows, `layout.rs` where its parts are, `render.rs` and `graphs.rs` draw them, and
+`style.rs` what it looks like. Widths come from the settings and the module, never from a reading.
+`layout.rs` knows no font, so it estimates the width of a label of the user's own.
+
+- There is one default `Style`. A gauge's `Own` (`own.rs`) holds only what the user changed for it: parts
+  (which are on and their order, one setting), label position, color, width and corners. `None` follows
+  the default, so set it through `Settings::restyle`, which drops what equals what would be followed.
+- The box and `limits` are about neighbours, so only the default has them. A `Preset` sets the default's
+  parts, label position and box, nothing else.
+- A plugin's suggestion (`colors`, a bar's `text`) is part of what a gauge follows, not a change of the
+  user's.
+- The default's levels are for what rises. For a module that matters when it falls they are turned round
+  (`Coloring::mirrored`). A list of a gauge's own or a plugin's stays as written.
+- One module is read, listed and run as one, but each of its bars is a gauge with its own `Face`:
+  shown, label, style, alert. A gauge is named by its module and slot. A module without bars has slot 0.
+- A module with bars keeps its reading as reported. `Module::limit` and `History::limit` take one bar's
+  from it where it is shown or alerted on. So a change needs no new run, and `uses` gets it as reported.
+
+## Settings pages
+
+The main settings page lists the built-in modules and only the plugins that are on
+(`Settings::listed`), so that it stays short. All plugins are on the Plugins page (`plugins_page.rs`).
+Moving a row moves it next to the rows in sight, and those hidden keep their place among the others.
+Keep the main page lean: a new setting goes onto the page it belongs to, not a new row there. How a
+gauge looks goes onto the style pages, which share their rows (`style_rows.rs`, `color_row.rs`). What a
+module or limit does goes onto its own page.
 
 ## Profiles
 
@@ -46,22 +77,62 @@ worker the active settings only: neither knows about profiles.
 
 - A new setting goes into `write` or `values` and into `read` or `with`. Then the file and profiles
   have it.
+- A gauge's own value is `null` in `values` while it follows the default, so that a profile can say so
+  where the normal settings have a value. The file leaves it out.
+- Keys: the default style has `default_parts`, `default_color`, `limits`, `part_order`,
+  `label_position` and `bar_width`, `bar_box`, `bar_corners`. A gauge's are after `<module>_`, or
+  `<module>:<bar>_` for one bar: `gauge_parts` (every part, with `-` before one that is off or that the
+  module lacks), `label_position`,
+  `color`, `bar_width`, `bar_corners`, `label`, `alert_percent`, `gauge`. A module with bars has
+  `<module>_bars`, their order with `-` before a hidden one, instead of `gauge`. `<module>_check_seconds`
+  is a plugin's chosen interval. An option's value is `<module>:option:<id>`.
+- No two of these names may ever be the same, whatever ids a plugin has: else a value picked for one
+  could be the command that turns another on. Ids have no colon, so a new kind of name needs its own form.
+- `style_version` tells a file apart from one before the default style, which `migrate.rs` converts. The
+  result is in use at once, also when it can't be saved. The backup of the old values leaves the file last,
+  once a save had all of it (`profiles/store.rs`).
 - A new condition is a `When`, and what it depends on goes into `Facts` and `Watch`. The worker looks
   that up every 5 seconds, only while a profile needs it, and never while the user is away.
 
-## Outside plugins
+## Plugins
 
 README.md has the format, which is public: its keys must keep their meaning.
 
 - Put nothing but settings into the settings folder, `dev.sysbeat.app`: with a folder inside, macOS takes
   it for an app and refuses every write.
-- Outside modules are off until the user turns them on, on the page that shows the whole command. Never
-  run one before that: it has all the user's rights.
+- Outside modules are off until the user turns them on, on the page that shows the whole command, directly
+  below the switch: that page can be longer than the screen. Never run one before that: it has all the
+  user's rights.
 - What is saved as "enabled" is the command itself, so a changed one is off again. How `manifest.rs`
   spells it (`display`) must therefore not change either.
-- The command only runs while its module is needed. When it ends or isn't needed any more, all it
-  started is killed without a warning (`process.rs`): its process group, or on Windows its job.
-- Its output is untrusted: `output.rs` checks and cuts it.
+- A run starts only while its module is needed. One that is going then has until the meter is dropped,
+  so that it can end and be remembered. When it ends or the meter is dropped, all it started is killed
+  without a warning (`process.rs`): its process group, or on Windows its job.
+- What it says and its `plugin.json` are untrusted: every text to show goes through `text.rs`,
+  `output.rs` checks the output, and `declared.rs` checks `bars` and `options`.
+- Options reach a command only as `SYSBEAT_OPTION_<ID>` variables with declared values (`runner/schedule.rs`),
+  never in its command line, which is what the user allowed.
+- What a command that ended said is kept (`recent.rs`), so that a new meter keeps to the interval.
+  The app's own usage commands are the same from any folder, unless the account is a relative path.
+  After a change of options only `usage::shortest` still holds.
+- A command starts only once the meter is configured with its options and interval. The user can make
+  the interval longer than the manifest's, never shorter, and a change alone runs nothing early.
+- `uses` (`uses.rs`, `worker/hand.rs`) hands a command other modules' latest readings, kept in memory only.
+  It never turns a module on (`Need::all`), and a plugin that has it can't be used, so there are no loops.
+- Each of `instances` is a module with its own key, `plugin.<folder>.<id>`, and its own command.
+
+## Bundled plugins
+
+The usage modules are plugins in the public format (`bundled.rs`). Their program `sysbeat` is the app
+itself in its helper mode, `sysbeat usage <tool> [account]` (`usage.rs`), which `main` enters before
+anything of the app. It prints one line and ends.
+
+- One is listed only when its tool is found. `tools.rs` has the one list of folders looked in beside
+  `PATH`.
+- A helper starts no process group or job of its own for a tool, so stopping the helper stops all.
+- Never send a model prompt, and never put a key in a command line, output or log.
+- A limit gets a bar id only if it is known, and keeps it when the tool's wording changes.
+- A tool runs with a deadline, bounded output and in an empty folder, so it loads no project's settings.
 
 ## Checks
 
@@ -102,16 +173,21 @@ lints.
 ## Rules
 
 - Never change `APP_ID`, or the keys of modules, toggles, `Part`, `Place`, `When`, `BarWidth`,
-  `Backing` and `Corners`: saved settings and the login entry depend on them.
+  `Backing`, `Corners`, `LabelAt`, `Limits` and `Swatch`, or the ids of the bundled plugins' bars: saved settings and
+  the login entry depend on them. `Swatch` keys are in `plugin.json` too.
+- Gauges are drawn in one ink unless a module has a color. Without one the look must stay the same, and
+  the menu bar image a template. With one, `menu_bar_dark` says what ink the plain parts need.
 - Redraw only when a displayed value changed. The app must stay close to idle: with nothing shown it
   uses no CPU at all.
 - One failing metric is logged and shown as a dash. It must not stop the others.
 - On Windows, don't use sysinfo for GPU or traffic. It adds up unlike GPU engines, and doesn't say
   which adapters are hardware, so VPN and WSL traffic would count twice.
 - On macOS, list processes with `ps`, not sysinfo, which can't see those of other users.
-- The app contacts two outside servers: one tells the public IP, the other's answer time is the
-  latency. Both only while the network panel is open, and each has a switch. Never add a request that
-  runs in the background.
+- The app itself contacts two outside servers: one tells the public IP, the other's answer time is
+  the latency. Both only while the network panel is open, and each has a switch.
+- The only requests that may run in the background are those of the usage modules: only once the
+  user turned one on, only while it is needed, and at least 5 minutes apart (`usage::shortest`). Add
+  no others.
 - There is always something to click: without it, Settings and Quit would be out of reach. So the tray
   icon hides only on Windows, and only while the strip is on the taskbar. Neither has a menu:
   a right-click opens the overview, and Quit is at the end of the settings.

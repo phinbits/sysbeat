@@ -210,7 +210,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, channel};
 
     use rune::{Env, Runtime};
-    use sysbeat_core::{Bars, Flags, History, Look, Module, Part, Reading};
+    use sysbeat_core::{Flags, History, Look, Module, Part, Reading, Style};
 
     use super::*;
 
@@ -234,12 +234,18 @@ mod tests {
         };
         let handle = App::new(AppSpec::<Widget>::without_init("", (1.0, 1.0), view)).handle();
         let mut widget = Widget::new(handle, Arc::new(GaugeRenderer::new().unwrap()), actions);
-        let look = Look {
+        let style = Style {
             parts: [Part::Label, Part::Value].into_iter().collect(),
-            toggles: Flags::default(),
-            bars: Bars::default(),
+            ..Style::default()
         };
-        let gauge = |m| Gauge::new(m, look, (&Reading::default(), &History::new(1)));
+        let gauge = |m: Module| {
+            let look = Look {
+                style,
+                toggles: Flags::default(),
+                label: m.label.to_owned(),
+            };
+            Gauge::new(m, look, (&Reading::default(), &History::new(1)))
+        };
         widget.gauges = [Module::CPU, Module::MEMORY].map(gauge).to_vec();
         (widget.position, widget.scale) = ((100, 50), 2.0);
         widget.pointer = pointer;

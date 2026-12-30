@@ -24,7 +24,11 @@ pub fn view(popup: &Popup, module: Module, paint: Paint) -> El {
     let gap = (!lines.is_empty()).then(|| el().h(GAP));
     col()
         .w_full()
-        .child(stats::section(module, popup.data(module), paint))
+        .child(stats::section(
+            module,
+            &popup.shown(module),
+            stats::tinted(popup, module, paint),
+        ))
         .children(gap)
         .children(lines.into_iter().map(|line| line_view(line, paint)))
 }

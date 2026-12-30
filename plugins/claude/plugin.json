@@ -1,0 +1,12 @@
+{
+  "name": "Claude",
+  "label": "CLD",
+  "command": ["sysbeat", "usage", "claude"],
+  "interval": 900,
+  "percent": true,
+  "bars": [
+    { "id": "session", "name": "Session" },
+    { "id": "week", "name": "Week", "label": "WK", "text": false },
+    { "id": "fable", "name": "Fable", "label": "FBL", "on": false }
+  ]
+}

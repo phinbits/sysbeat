@@ -8,7 +8,7 @@ use std::io;
 use std::ops::Deref;
 use std::time::{Duration, Instant};
 
-use crate::format;
+use crate::{BarInfo, Color, Coloring, OptionInfo, Picked, format};
 
 pub const DASH: &str = "–";
 
@@ -24,6 +24,16 @@ impl Module {
     /// What its bar, chart and alert go by.
     pub fn percent(self, reading: &Reading) -> Option<f32> {
         reading.levels[0].filter(|_| self.unit == Unit::Percent)
+    }
+
+    /// Whether it matters when it falls, not when it rises.
+    pub fn falls(self) -> bool {
+        self.alert.as_ref().is_some_and(|alert| alert.below)
+    }
+
+    /// The color `coloring` gives this reading.
+    pub fn tint(self, coloring: Coloring, reading: &Reading) -> Option<Color> {
+        coloring.color(self.percent(reading), self.falls())
     }
 
     /// The reading as one line.
@@ -81,22 +91,35 @@ pub struct Info {
     pub icon: &'static str,
     pub unit: Unit,
     pub graph: Graph,
-    /// What its gauge can consist of, and does until the user changes it.
+    /// What its gauge can consist of.
     pub parts: &'static [Part],
+    /// What it consists of while the default style has none of its parts.
     pub default_parts: &'static [Part],
     /// Room for the value in a gauge, in points.
     pub width: f32,
     /// Its own options.
     pub toggles: &'static [Toggle],
+    /// Those a plugin can report, of which the user chooses.
+    pub bars: &'static [BarInfo],
+    /// A plugin's own options.
+    pub options: &'static [OptionInfo],
     pub alert: Option<Alert>,
+    /// Its color until the user chooses. A plugin may suggest one.
+    pub colors: Coloring,
     /// Reading it more often than this shows nothing new.
     pub pace: Duration,
+    /// How often a plugin's command runs, which the user can make less often.
+    pub every: Option<Duration>,
     /// The panel's lines before anything is read, so that it opens at its full height.
     pub outline: fn(Flags) -> Vec<Line>,
     /// Whether it is on until the user decides.
     pub enabled: bool,
+    /// Keys of the modules whose readings its meter is handed.
+    pub uses: &'static [&'static str],
     /// What an outside plugin runs.
     pub command: Option<&'static str>,
+    /// The name of a plugin that comes with the app, which the user can copy to change.
+    pub customize: Option<&'static str>,
     pub start: &'static (dyn Fn() -> io::Result<Box<dyn Meter>> + Sync),
 }
 
@@ -114,11 +137,17 @@ impl Info {
         default_parts: &[Part::Label, Part::Value, Part::Bar],
         width: 25.0,
         toggles: &[],
+        bars: &[],
+        options: &[],
         alert: None,
+        colors: Coloring::Plain,
         pace: Duration::ZERO,
+        every: None,
         outline: |_| Vec::new(),
         enabled: true,
+        uses: &[],
         command: None,
+        customize: None,
         start: &|| Err(io::ErrorKind::Unsupported.into()),
     };
 }
@@ -151,17 +180,19 @@ pub enum Part {
     Label,
     Value,
     Bar,
+    Pie,
     Chart,
 }
 
 impl Part {
-    pub const ALL: [Self; 4] = [Self::Label, Self::Value, Self::Bar, Self::Chart];
+    pub const ALL: [Self; 5] = [Self::Label, Self::Value, Self::Bar, Self::Pie, Self::Chart];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Label => "label",
             Self::Value => "value",
             Self::Bar => "bar",
+            Self::Pie => "pie",
             Self::Chart => "chart",
         }
     }
@@ -171,6 +202,7 @@ impl Part {
             Self::Label => "Label",
             Self::Value => "Value",
             Self::Bar => "Bar",
+            Self::Pie => "Pie",
             Self::Chart => "Chart",
         }
     }
@@ -244,7 +276,20 @@ pub trait Meter: Send {
     fn details(&mut self, _ask: Ask) -> Details {
         Details::default()
     }
+
+    /// Gets the readings of `Info::uses`, in that order, before `read`. Must not block.
+    fn hand(&mut self, _used: &[Used]) {}
+
+    /// Gets what is chosen for `Info::options`, and the chosen interval if `Info::every` is one,
+    /// before `read`, every time. Must not block.
+    fn configure(&mut self, _picked: Picked, _every: Option<Duration>) {}
+
+    /// Nothing needs the module any more. Unless it is read again soon, the meter is dropped.
+    fn rest(&mut self) {}
 }
+
+/// A module's key and its newest reading. `None` while it is off, unknown or not read.
+pub type Used = (&'static str, Option<(Module, Reading)>);
 
 /// What a reading is for.
 #[derive(Clone, Copy, Debug)]
@@ -259,6 +304,8 @@ pub struct Ask {
 pub struct Reading {
     /// `None` when unreadable. `Unit` says what they are.
     pub levels: [Option<f32>; 2],
+    /// One for each of `Info::bars`, or none when none of them is known.
+    pub bars: Vec<Option<f32>>,
     /// Stands in for the percentage as text.
     pub text: Option<String>,
     /// Stands beside the name in the overview.
@@ -324,6 +371,6 @@ mod tests {
         parts.set(Part::Label, false);
         parts.set(Part::Chart, true);
         let on = Part::ALL.map(|p| parts.has(p));
-        assert_eq!(on, [false, false, true, true]);
+        assert_eq!(on, [false, false, true, false, true]);
     }
 }

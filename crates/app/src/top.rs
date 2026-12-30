@@ -1,5 +1,7 @@
 //! The popup's top line: the way back, the page's title, and the way to the settings.
 
+use std::borrow::Cow;
+
 use rune::tok::{radius, space, type_};
 use rune::{El, el, row, spacer, text};
 
@@ -50,7 +52,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
 fn title(popup: &Popup, paint: Paint) -> El {
     let title = match (popup.page(), popup.previous()) {
         // The way back has the module's name already.
-        (Page::Options(..), Page::Module(_)) => "Settings",
+        (Page::Options(..), Page::Module(_)) => Cow::Borrowed("Settings"),
         (page, _) => name(page),
     };
     text(title)
@@ -60,21 +62,29 @@ fn title(popup: &Popup, paint: Paint) -> El {
         .shrink()
 }
 
-fn name(page: Page) -> &'static str {
-    match page {
+fn name(page: Page) -> Cow<'static, str> {
+    let name = match page {
         Page::Overview => "Overview",
         Page::Module(module) | Page::Options(module, _) => module.name,
+        Page::Limit(module, slot, _) => return module.gauge_name(slot).into(),
+        Page::Style(module, slot, _) => return format!("{} style", module.gauge_name(slot)).into(),
         Page::Settings(_) => "Settings",
-        Page::Bars(_) => "Bars",
+        Page::DefaultStyle(_) => "Default style",
+        Page::Plugins(_) => "Plugins",
         Page::Profiles => "Profiles",
         Page::Profile(_) => "Profile",
-    }
+    };
+    name.into()
 }
 
 /// Whose settings the title has to tell. The settings page has a row for that.
 fn whose(page: Page) -> Who {
     match page {
-        Page::Options(_, who) | Page::Bars(who) => who,
+        Page::Options(_, who)
+        | Page::Limit(_, _, who)
+        | Page::Style(_, _, who)
+        | Page::DefaultStyle(who)
+        | Page::Plugins(who) => who,
         _ => None,
     }
 }

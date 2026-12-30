@@ -1,4 +1,4 @@
-//! The modules there are: those that come with the app, and the user's plugins.
+//! The modules there are: those that come with the app, and plugins.
 
 use std::path::PathBuf;
 
@@ -16,7 +16,7 @@ pub fn plugin_folder(prefs: &Prefs) -> Option<PathBuf> {
 
 pub fn find(prefs: &Prefs) -> Found {
     let mut found = plugin_folder(prefs)
-        .map(|folder| sysbeat_plugins::find(&folder))
+        .map(|folder| sysbeat_plugins::all(&folder))
         .unwrap_or_default();
     found.modules.splice(..0, Module::here());
     found

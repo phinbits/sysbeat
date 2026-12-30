@@ -2,19 +2,26 @@
 #![forbid(unsafe_code)]
 
 mod alerts;
-mod bars_page;
 mod catalog;
 mod chart;
+mod chips;
+mod color_row;
 mod controls;
+mod default_style_page;
+mod faces;
 mod facts;
 #[cfg(not(target_os = "macos"))]
 mod ico;
 mod icons;
+mod limit_page;
 mod login;
+mod migrate;
 mod monitor;
 mod options_page;
+mod own_rows;
 mod panel;
 mod placement;
+mod plugins_page;
 mod popup;
 mod profiles;
 mod profiles_page;
@@ -24,6 +31,8 @@ mod scenes;
 mod settings;
 mod settings_page;
 mod stats;
+mod style_page;
+mod style_rows;
 mod surfaces;
 mod taskbar;
 mod top;
@@ -39,6 +48,7 @@ use rune::{
     AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, RunOptions, WindowOptions, WindowSpec,
 };
 use sysbeat_core::{Click, GaugeRenderer, ScreenRect};
+use sysbeat_plugins::usage;
 
 use facts::Facts;
 use monitor::{Listener, Monitor};
@@ -54,6 +64,12 @@ use widget::Widget;
 const APP_ID: &str = "dev.sysbeat.app";
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    // How a bundled plugin's command starts the app: it only measures, and shows nothing.
+    if args.next().is_some_and(|arg| arg == usage::MODE) {
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        return usage::run(&args);
+    }
     rune::set_app_id(APP_ID);
     // Launching at login makes a second copy likely.
     if !rune::is_headless() && !rune::single_instance(APP_ID) {

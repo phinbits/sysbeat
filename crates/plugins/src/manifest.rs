@@ -3,14 +3,20 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rune_json::Value;
-use sysbeat_core::{Alert, Graph, Info, Part};
+use sysbeat_core::{Alert, BarInfo, Coloring, Graph, Info, Part};
 
+use crate::colors;
+use crate::declared::{self, Bar, Setting};
+use crate::instances::{Instance, instances};
 use crate::runner::Runner;
+use crate::text::{shown, shown_text};
+use crate::uses::uses;
+use crate::{tools, usage};
 
 const INTERVAL: u64 = 10;
 const LONGEST_INTERVAL: u64 = 24 * 60 * 60;
-const NAME: usize = 24;
-const LABEL: usize = 4;
+pub const NAME: usize = 24;
+pub const LABEL: usize = 4;
 /// More belongs in a script.
 const COMMAND: usize = 300;
 /// Of the file, in bytes.
@@ -19,11 +25,11 @@ const SIZE: u64 = 64 * 1024;
 const CHARS: std::ops::RangeInclusive<u64> = 3..=10;
 const CHAR_WIDTH: f32 = 6.5;
 
-/// A checked `plugin.json`.
+/// One module of a checked `plugin.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub folder: PathBuf,
-    /// The folder's name, which tells plugins apart.
+    /// The folder's name, which tells plugins apart, then the instance's id if there are any.
     id: String,
     name: String,
     label: String,
@@ -32,10 +38,19 @@ pub struct Manifest {
     /// Whether it reports a percentage, for bars, charts and alerts.
     percent: bool,
     chars: u64,
+    colors: Coloring,
+    /// Those it can report.
+    pub bars: Vec<Bar>,
+    /// Its own options.
+    pub options: Vec<Setting>,
+    /// Keys of the modules whose readings the command gets.
+    pub uses: Vec<String>,
+    /// The plugin's name if it comes with the app.
+    pub bundled: Option<&'static str>,
 }
 
 impl Manifest {
-    pub fn read(folder: &Path, file: &str) -> Result<Self, String> {
+    pub fn read(folder: &Path, file: &str) -> Result<Vec<Self>, String> {
         let mut json = String::new();
         std::fs::File::open(folder.join(file))
             .and_then(|file| file.take(SIZE + 1).read_to_string(&mut json))
@@ -46,32 +61,79 @@ impl Manifest {
         Self::parse(folder, &json)
     }
 
-    pub fn parse(folder: &Path, json: &str) -> Result<Self, String> {
+    /// One manifest, or one for each entry of `instances`.
+    pub fn parse(folder: &Path, json: &str) -> Result<Vec<Self>, String> {
         let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if id.is_empty() || id.len() > 32 || !id.chars().all(plain) {
+        if !is_id(&id) {
             return Err("name its folder with letters, digits, - and _".into());
         }
         let json = rune_json::parse_owned(json).map_err(|e| e.to_string())?;
         if json.as_object().is_none() {
             return Err("plugin.json isn't an object".into());
         }
-        let name = text(&json, "name")?.ok_or("name is missing")?;
-        let label = text(&json, "label")?.unwrap_or_else(|| name.to_uppercase());
+        let name = shown_text(&json, "name", NAME)?.ok_or("name is missing")?;
+        let label = shown_text(&json, "label", LABEL)?;
         let interval = number(&json, "interval", 1..=LONGEST_INTERVAL)?.unwrap_or(INTERVAL);
-        Ok(Self {
+        let percent = match json.get("percent") {
+            None => false,
+            Some(percent) => percent.as_bool().ok_or("percent isn't true or false")?,
+        };
+        let base = Self {
             folder: folder.to_owned(),
             id: id.into_owned(),
-            name: name.chars().take(NAME).collect(),
-            label: label.chars().take(LABEL).collect(),
+            label: label.unwrap_or_else(|| label_of(&name)),
+            name,
             command: command(&json)?,
             interval: Duration::from_secs(interval),
-            percent: match json.get("percent") {
-                None => false,
-                Some(percent) => percent.as_bool().ok_or("percent isn't true or false")?,
-            },
+            percent,
             chars: number(&json, "chars", CHARS)?.unwrap_or(LABEL as u64),
+            colors: colors::suggested(&json, percent)?,
+            bars: declared::bars(&json, percent)?,
+            options: declared::options(&json)?,
+            uses: uses(&json)?,
+            bundled: None,
+        };
+        let all = match instances(&json)? {
+            None => vec![base],
+            Some(list) => {
+                let all = list.into_iter().map(|one| base.instance(one));
+                all.collect::<Result<_, _>>()?
+            }
+        };
+        Ok(all.into_iter().map(Self::paced).collect())
+    }
+
+    fn instance(&self, instance: Instance) -> Result<Self, String> {
+        let command = [self.command.clone(), instance.args].concat();
+        Ok(Self {
+            id: format!("{}.{}", self.id, instance.id),
+            label: instance.label.unwrap_or_else(|| label_of(&instance.name)),
+            name: instance.name,
+            command: checked(command)?,
+            ..self.clone()
         })
+    }
+
+    /// The app's own usage measuring asks a service, so it isn't run as often as one may like.
+    fn paced(self) -> Self {
+        let interval = self.interval.max(self.floor());
+        Self { interval, ..self }
+    }
+
+    /// The least time between two runs, whatever asks for another.
+    pub fn floor(&self) -> Duration {
+        match &self.command[..] {
+            [own, mode, tool, ..] if own == tools::SELF && mode == usage::MODE => {
+                usage::shortest(tool)
+            }
+            _ => Duration::ZERO,
+        }
+    }
+
+    fn bar_infos(&self) -> Vec<BarInfo> {
+        let bars = self.bars.iter().enumerate();
+        bars.map(|(i, bar)| bar.info((i == 0).then_some(&self.label)))
+            .collect()
     }
 
     pub fn describe(&self) -> Info {
@@ -84,7 +146,13 @@ impl Manifest {
             label: leak(self.label.clone()),
             width: self.chars as f32 * CHAR_WIDTH,
             enabled: false,
+            colors: self.colors,
+            bars: Vec::leak(self.bar_infos()),
+            every: Some(self.interval),
+            options: Vec::leak(self.options.iter().map(Setting::info).collect()),
+            uses: Box::leak(self.uses.iter().cloned().map(leak).collect()),
             command: Some(leak(display(&self.command))),
+            customize: self.bundled,
             start: Box::leak(Box::new(move || Ok(Box::new(start()) as _))),
             ..Info::PERCENT
         };
@@ -108,13 +176,14 @@ impl Manifest {
     }
 }
 
-fn text(json: &Value, key: &str) -> Result<Option<String>, String> {
-    let Some(value) = json.get(key) else {
-        return Ok(None);
-    };
-    let text = value.as_str().map(str::trim).filter(|t| !t.is_empty());
-    let text = text.ok_or_else(|| format!("{key} isn't a text"))?;
-    Ok(Some(text.to_owned()))
+fn label_of(name: &str) -> String {
+    shown(&name.to_uppercase(), LABEL)
+}
+
+/// What may name a folder or an instance.
+pub fn is_id(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty() && id.len() <= 32 && id.chars().all(plain)
 }
 
 fn number(
@@ -153,10 +222,15 @@ fn command(json: &Value) -> Result<Vec<String>, String> {
     let text = |word: &Value| Some(word.as_str()?.to_owned());
     let words: Option<Option<Vec<String>>> = words.map(|words| words.iter().map(text).collect());
     match words {
-        Some(Some(words)) if display(&words).len() > COMMAND => {
-            Err("command is too long, put it in a script".into())
-        }
-        Some(Some(words)) if !words.is_empty() => Ok(words),
+        Some(Some(words)) if !words.is_empty() => checked(words),
         _ => Err("command isn't a list of texts".into()),
     }
+}
+
+/// Short enough to be shown in full.
+fn checked(words: Vec<String>) -> Result<Vec<String>, String> {
+    if display(&words).len() > COMMAND {
+        return Err("command is too long, put it in a script".into());
+    }
+    Ok(words)
 }
