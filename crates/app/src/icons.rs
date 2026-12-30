@@ -30,7 +30,7 @@ pub fn of(module: Module, paint: Paint) -> El {
 }
 
 /// The icon that `body`, as in [`sysbeat_core::Info::icon`], draws.
-pub fn drawn(body: &str, paint: Paint) -> El {
+pub fn drawn(body: &'static str, paint: Paint) -> El {
     icon(drawing(body), SIZE)
         .color(paint.theme.text_secondary)
         .a11y_hidden()
@@ -38,13 +38,12 @@ pub fn drawn(body: &str, paint: Paint) -> El {
 
 /// Rune wants icons that live forever, so each drawing gets one, once. Not each module: a plugin's
 /// icon can change while the app runs.
-fn drawing(body: &str) -> &'static Icon {
+fn drawing(body: &'static str) -> &'static Icon {
     static DRAWN: LazyLock<Mutex<HashMap<&str, &Icon>>> = LazyLock::new(Mutex::default);
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(known) = drawn.get(body) {
         return known;
     }
-    let body: &'static str = String::leak(body.to_owned());
     let icon: &'static Icon = Box::leak(Box::new(Icon {
         name: "module",
         view: VIEW,
@@ -66,7 +65,7 @@ mod tests {
         );
         assert!(!std::ptr::eq(old, new));
         assert_eq!(new.body, "<path d=\"M1 1h3\"/>");
-        let same = String::from(old.body);
-        assert!(std::ptr::eq(old, drawing(&same)));
+        let same = String::leak(old.body.to_owned());
+        assert!(std::ptr::eq(old, drawing(same)));
     }
 }

@@ -6,6 +6,7 @@ mod keys;
 mod once;
 mod reading;
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use crate::manifest::Manifest;
 use crate::styles::SharedStyle;
 use crate::text::shown;
 use crate::uses::drop_loops;
-use crate::{FILE, declared, find, module, said};
+use crate::{FILE, Problem, declared, find, module};
 
 /// The argument that asks the app for this mode.
 pub const MODE: &str = "check";
@@ -119,7 +120,7 @@ fn check_folder(folder: &Path, patience: Duration, report: &mut Report) {
             check_contents(contents, patience, report);
         }
         Ok(_) => {}
-        Err(problem) => report.problem(&said(folder, &problem)),
+        Err(why) => report.problem(&Problem::of_plugin(&name_of(folder), &why).to_string()),
     }
 }
 
@@ -172,15 +173,18 @@ fn loops(folder: &Path, manifests: &[Manifest], report: &mut Report) -> bool {
     let mut found = find(parent, &Records::new());
     found.problems.clear();
     drop_loops(&mut found);
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let own = [format!("Plugin {name}:"), format!("Plugin {name}.")];
+    let name = name_of(folder);
     let before = report.problems;
     for problem in found.problems {
-        if own.iter().any(|start| problem.starts_with(start)) {
-            report.problem(&problem);
+        if problem.plugin.as_deref() == Some(&*name) {
+            report.problem(&problem.to_string());
         }
     }
     report.problems > before
+}
+
+fn name_of(folder: &Path) -> Cow<'_, str> {
+    folder.file_name().unwrap_or_default().to_string_lossy()
 }
 
 fn check_module(manifest: Manifest, patience: Duration, report: &mut Report) {

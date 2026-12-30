@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use rune::{AppHandle, TextEdit};
 use sysbeat_core::Module;
-use sysbeat_plugins::{Answer, Curl, Link, Ready, Request};
+use sysbeat_plugins::{Answer, Curl, Link, Problem, Ready, Request};
 
 use crate::catalog::{self, is_of};
 use crate::popup::Popup;
@@ -148,7 +148,7 @@ impl Popup {
         let name = self.plugin(&id);
         let name = name.map_or(id.clone(), |plugin| plugin.name.clone());
         if let Some(why) = self.left_out(&id, &problems) {
-            return Ok(format!("Added {name}, but it can't be used: {why}"));
+            return Ok(format!("Added {name}{why}"));
         }
         Ok(if self.modules_of(&id).is_empty() {
             format!("Added {name}. Its styles are under Default style.")
@@ -175,7 +175,7 @@ impl Popup {
         self.save();
         let problems = self.find_plugins();
         if let Some(why) = self.left_out(id, &problems) {
-            return Ok(format!("Updated to {version}, but it can't be used: {why}"));
+            return Ok(format!("Updated to {version}{why}"));
         }
         Ok(if self.modules_of(id).is_empty() {
             format!("Updated to {version}")
@@ -184,18 +184,16 @@ impl Popup {
         })
     }
 
-    /// Why nothing of the plugin in this folder can be used, if that is so.
-    fn left_out(&self, id: &str, problems: &[String]) -> Option<String> {
+    /// Why the plugin in this folder or a part of it can't be used, to follow what was done.
+    fn left_out(&self, id: &str, problems: &[Problem]) -> Option<String> {
+        let own = problems.iter().find(|p| p.plugin.as_deref() == Some(id))?;
         let styles = self.plugin(id).is_some_and(|p| !p.styles.is_empty());
-        if styles || !self.modules_of(id).is_empty() {
-            return None;
-        }
-        // "Plugin folder: why", or "Plugin folder.id: why" for one of its modules.
-        let mut about = problems
-            .iter()
-            .filter_map(|p| p.strip_prefix("Plugin ")?.split_once(": "));
-        let own = about.find(|(of, _)| of.split('.').next() == Some(id));
-        own.map(|(_, why)| why.to_owned())
+        let but = if styles || !self.modules_of(id).is_empty() {
+            ". Part of it can't be used"
+        } else {
+            ", but it can't be used"
+        };
+        Some(format!("{but}: {}", own.why))
     }
 
     /// The old version goes on, as far as its files are still what was allowed.

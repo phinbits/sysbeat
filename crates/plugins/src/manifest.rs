@@ -5,15 +5,13 @@ use rune_json::Value;
 use sysbeat_core::{Alert, BarInfo, Coloring, Graph, Info, Part};
 
 use crate::colors;
-#[cfg(test)]
-use crate::contents;
 use crate::declared::{self, Bar, Setting};
 use crate::icon::{self, Icon};
 use crate::instances::{Instance, instances};
 use crate::runner::Runner;
 use crate::text::{shown, shown_text};
 use crate::uses::uses;
-use crate::{KEY, based_on, tools, usage};
+use crate::{KEY, based_on, kept, tools, usage};
 
 const INTERVAL: u64 = 10;
 const LONGEST_INTERVAL: u64 = 24 * 60 * 60;
@@ -55,12 +53,10 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// A file that is one module, or one for each entry of `instances`, as `contents` reads one.
+    /// The modules of a file.
     #[cfg(test)]
     pub fn parse(folder: &Path, json: &str) -> Result<Vec<Self>, String> {
-        let json = contents::object(json)?;
-        let icon = icon::of(folder, &json)?;
-        Self::whole(folder, &based_on::resolve(json)?, icon)
+        crate::contents::parse(folder, json).map(|contents| contents.modules)
     }
 
     /// A file that is one module, or one for each entry of `instances`, once read and completed.
@@ -182,7 +178,7 @@ impl Manifest {
         let manifest = self.clone();
         let start = move || Runner::start(&manifest);
         let command = display(&self.command);
-        let drawn = self.icon.as_ref().map(|icon| leak(icon.drawing.clone()));
+        let drawn = self.icon.as_ref().map(|icon| kept(&icon.drawing));
         // On a line of its own, so that no command alone can read the same.
         let stamped = self.stamp.as_ref().map(|s| format!("{command}\n{s}"));
         let described = Info {

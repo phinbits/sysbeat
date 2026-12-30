@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use sysbeat_core::{Color, Coloring, Graph, Line, Module, Reading, Swatch};
 
-use super::{FILE, Found, Records};
+use super::{FILE, Found, Problem, Records};
 use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::uses::{drop_loops, line};
@@ -213,7 +213,8 @@ fn a_folder_is_searched_and_says_what_is_wrong() {
     let found = find(&folder);
     assert_eq!(found.modules.len(), 1);
     assert_eq!(found.problems.len(), 3, "{:?}", found.problems);
-    assert!(!found.problems.concat().contains('\u{202e}'));
+    let said = |p: &Problem| p.to_string();
+    assert!(!found.problems.iter().any(|p| said(p).contains('\u{202e}')));
     assert!(
         find(&folder).modules == found.modules,
         "looking again changes nothing"
@@ -302,8 +303,9 @@ fn plugins_that_could_feed_each_other_are_left_out() {
     drop_loops(&mut found);
     let keys: Vec<_> = found.modules.iter().map(|m| m.key).collect();
     assert_eq!(keys, ["plugin.fine", "plugin.plain"]);
+    let problems: Vec<_> = found.problems.iter().map(Problem::to_string).collect();
     assert_eq!(
-        found.problems,
+        problems,
         [
             "Plugin own: it uses itself",
             "Plugin plugin.a: it uses itself",

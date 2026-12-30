@@ -200,6 +200,8 @@ fn files_that_act_when_their_folder_is_opened_are_refused() {
         "x.url",
         "docs/X.SCF",
         "x.lnk",
+        "x.website",
+        "dark.theme",
         "x.library-ms",
         "x.searchConnector-ms",
         "icons/Desktop.ini",

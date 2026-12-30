@@ -234,6 +234,51 @@ fn old_files_that_can_t_go_back_are_kept() {
 }
 
 #[test]
+fn new_files_that_can_t_go_back_are_said() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let one = Fake::new(&[("sysbeat.json", PLUGIN)]);
+    place.add(&one, &mut records).unwrap();
+    let (new, aside) = (place.0.join("new"), place.0.join("alice-router-old-1"));
+    std::fs::create_dir_all(&new).unwrap();
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::write(new.join("b.sh"), "b").unwrap();
+    let with = |files: Files| Added {
+        files,
+        ..records[NAME].clone()
+    };
+    let mut added = Files::default();
+    added.0.insert("b.sh".into(), files::hash(b"b"));
+    let (added, nothing) = (with(added), with(Files::default()));
+    let mut moves = Moves::default();
+    moves
+        .swap(
+            (&new, &added),
+            (&place.plugins().join(NAME), &nothing),
+            &aside,
+        )
+        .unwrap();
+    std::fs::create_dir_all(new.join("b.sh/in-the-way")).unwrap();
+    let why = take_back(moves, "It failed".into(), &aside);
+    assert!(why.starts_with("It failed. Some new files"), "{why}");
+    assert!(!aside.exists(), "nothing is in it");
+}
+
+#[test]
+fn what_an_earlier_update_left_aside_stays() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let fake = router();
+    place.add(&fake, &mut records).unwrap();
+    let left = place.0.join("alice-router-old-1");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("usage.sh"), "echo 0").unwrap();
+    fake.release(LATER, &[("sysbeat.json", PLUGIN), ("usage.sh", "echo 2")]);
+    assert_eq!(place.update(&fake, &mut records), Ok(true));
+    let kept = std::fs::read_to_string(left.join("usage.sh")).unwrap();
+    assert_eq!(kept, "echo 0");
+    assert!(!place.0.join("alice-router-old-2").exists());
+}
+
+#[test]
 fn files_that_grew_past_the_limit_of_all_are_not_read() {
     let place = Place::new();
     let large = "x".repeat(4 * 1024 * 1024);

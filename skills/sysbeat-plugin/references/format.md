@@ -155,14 +155,17 @@ All `instances` share their module's icon.
 ```
 
 It is drawn at 14 points in one colour, which follows the theme. The image needs a `viewBox`, or a
-`width` and a `height`. It is at most 32 KiB.
+`width` and a `height`. So that it is drawn at once, it has at most 16 KiB, 32 shapes, and 512 commands
+in one `path`.
 
 - **Colours:** `currentColor`, `none`, `transparent` or no colour at all. A colour of its own, such as
-  `#000`, `red`, `black` or `rgb()`, is refused.
+  `#000`, `red`, `black` or `rgb()`, is refused. So is `inherit`.
+- **Fill:** a shape with a `stroke` but no `fill` is only outlined, while a browser would fill it too. Give
+  it `fill="currentColor"` for both.
 - **Shapes only:** `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon` and `g`, with their
   plain attributes. No script, style sheet, text, image, gradient, mask or reference to anything.
   Remove what an editor adds of its own, such as `<defs>`, `<metadata>` and attributes with a `:`.
-- **No animation.**
+- **No animation, no dashes, and no part hidden with `visibility`.** `display="none"` hides one.
 - The path follows the file name rules of [Sharing a plugin](#sharing-a-plugin). Neither the image
   nor a folder on the way to it may be a link. The plugin's folder itself may be one.
 
@@ -379,8 +382,8 @@ Adding only downloads the files. It runs nothing, and all modules are off.
 - **What this doesn't show:** a script can load more code from the internet at each run.
 - **Limits:** 200 files, 5 MB for one and 10 MB in all, only of the plugin's folder for a link to a
   folder. No links to other files (symlinks) and no submodules. File names must work on macOS and
-  Windows. No `desktop.ini`, `autorun.inf`, `.url`, `.scf`, `.lnk`, `.library-ms` or
-  `.searchConnector-ms`, which can act on Windows as soon as their folder is opened.
+  Windows. No `desktop.ini`, `autorun.inf`, `.url`, `.scf`, `.lnk`, `.theme`, `.website`, `.library-ms`
+  or `.searchConnector-ms`, which can act on Windows as soon as their folder is opened.
 - Scripts keep the permission to run that they have in git: `git update-index --chmod=+x usage.sh`
   sets it on Windows.
 
@@ -388,7 +391,8 @@ Adding only downloads the files. It runs nothing, and all modules are off.
 
 `sysbeat check <folder>` reads the folder's `sysbeat.json` as the app does, runs each module's command
 once with the options at their defaults, and says what the app would make of its first line. For a style
-it says what it sets. It also warns about keys that the format doesn't have. It reads and changes no settings.
+it says what it sets. It also warns about keys that the format doesn't have, and about a module with
+`percent` whose output has none. It reads and changes no settings.
 
 On macOS the program is `/Applications/Sysbeat.app/Contents/MacOS/sysbeat`:
 

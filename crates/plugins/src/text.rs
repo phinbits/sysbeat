@@ -16,7 +16,13 @@ pub fn text(json: &Value, key: &str) -> Result<Option<String>, String> {
 /// The same as it is shown. One with nothing to see counts as missing.
 pub fn shown_text(json: &Value, key: &str, length: usize) -> Result<Option<String>, String> {
     let text = text(json, key)?.map(|text| shown(&text, length));
-    Ok(text.filter(|text| !text.is_empty()))
+    Ok(text.filter(|text| !text.chars().all(is_empty)))
+}
+
+/// Shows nothing alone, but means something beside others: a space, the empty Braille cell of a drawn
+/// line, and what chooses how an emoji looks.
+fn is_empty(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{2800}' | '\u{fe0e}' | '\u{fe0f}')
 }
 
 /// Leaves out what can't be seen, and cuts the rest to `length` characters.
@@ -26,12 +32,17 @@ pub fn shown(text: &str, length: usize) -> String {
 }
 
 /// Control characters, and those that are invisible, break the line or change the direction of the
-/// text. Some of them are letters: the empty ones of Korean, up to U+FFA0.
+/// text. Some of them are letters or signs: the empty ones of Korean, Khmer and Mongolian.
 fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
         || matches!(c, '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
         || matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
+        || matches!(
+            c,
+            '\u{34f}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+        )
+        || matches!(c, '\u{fe00}'..='\u{fe0d}' | '\u{fff9}'..='\u{fffb}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 #[cfg(test)]
@@ -47,6 +58,18 @@ mod tests {
         {
             assert_eq!(shown(&format!("{c}a{c}"), 9), "a", "{c:?}");
         }
+        for c in "\u{34f}\u{17b4}\u{180b}\u{180e}\u{fe00}\u{fffb}\u{e01ef}".chars() {
+            assert_eq!(shown(&c.to_string(), 9), "", "{c:?}");
+        }
         assert_eq!(shown("21° ▲ Hà Nội", 20), "21° ▲ Hà Nội");
+        assert_eq!(shown("☀\u{fe0f} ⣀\u{2800}⣀", 20), "☀\u{fe0f} ⣀\u{2800}⣀");
+    }
+
+    #[test]
+    fn a_name_that_shows_nothing_is_missing() {
+        for name in ["\u{2800}", "\u{fe0f}", "\u{2800} \u{2800}", "\u{200b}"] {
+            let json = Value::Object(vec![("name".to_owned(), name.into())]);
+            assert_eq!(shown_text(&json, "name", 9), Ok(None), "{name:?}");
+        }
     }
 }

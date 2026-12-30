@@ -1,21 +1,21 @@
 //! Looking at the plugins folder again, and keeping the popup's pages about what is there now.
 
 use sysbeat_core::Module;
-use sysbeat_plugins::Plugin;
+use sysbeat_plugins::{Plugin, Problem};
 
 use super::{Page, Popup};
 use crate::catalog;
 
 impl Popup {
     /// Plugins may have come, gone or changed since the last look. Returns why any can't be used.
-    pub fn find_plugins(&mut self) -> Vec<String> {
+    pub fn find_plugins(&mut self) -> Vec<Problem> {
         if catalog::plugin_folder(&self.profiles.prefs).is_none() {
             return Vec::new();
         }
         self.forget_gone();
         let found = catalog::find(&self.profiles.prefs);
         self.plugins = found.plugins;
-        self.plugin_note = found.problems.first().cloned();
+        self.plugin_note = found.problems.first().map(ToString::to_string);
         let known = &self.settings.modules;
         let same = |m: &Module| known.iter().any(|c| c.module == *m);
         if found.modules.len() != known.len() || !found.modules.iter().all(same) {

@@ -13,7 +13,15 @@ pub fn is_safe(path: &str) -> bool {
 }
 
 /// Endings of files that Explorer reads to draw a folder, and that can have it contact a server.
-const ACTING: [&str; 5] = [".url", ".scf", ".lnk", ".library-ms", ".searchconnector-ms"];
+const ACTING: [&str; 7] = [
+    ".url",
+    ".website",
+    ".scf",
+    ".lnk",
+    ".theme",
+    ".library-ms",
+    ".searchconnector-ms",
+];
 const ACTING_NAMES: [&str; 2] = ["desktop.ini", "autorun.inf"];
 
 /// Whether the file at `path` can do something on Windows once its folder is looked at.

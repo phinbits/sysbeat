@@ -81,7 +81,7 @@ fn a_one_module_file_has_one_for_the_plugin_and_its_instances() {
     let own = folder.read(&one(r#", "icon": "art/a.svg""#)).unwrap();
     assert_eq!(
         (icons(&own), own.drawing()),
-        (vec![Some(drawn(2))], Some(drawn(2)))
+        (vec![Some(drawn(2))], Some(&*drawn(2)))
     );
     let two = r#", "icon": "art/a.svg",
         "instances": [{"id": "a", "name": "A"}, {"id": "b", "name": "B", "icon": "no.svg"}]"#;
@@ -106,7 +106,7 @@ fn a_module_of_a_list_takes_its_own_then_its_base_s_then_the_plugin_s() {
         icons(&all),
         [Some(drawn(2)), Some(claude.clone()), Some(drawn(3))]
     );
-    assert_eq!(all.drawing(), Some(drawn(3)));
+    assert_eq!(all.drawing(), Some(&*drawn(3)));
     let without = folder
         .read(&format!(r#"{{"name": "L", {modules}}}"#))
         .unwrap();
@@ -164,6 +164,8 @@ fn only_an_svg_file_inside_the_folder_is_read() {
             .problem("no/a.svg")
             .starts_with("no/a.svg is in a folder")
     );
+    folder.write("A.SVG", &line(2));
+    assert!(folder.read(&one(r#", "icon": "A.SVG""#)).is_ok());
     folder.write("dir.svg/a", "");
     assert_eq!(folder.problem("dir.svg"), "dir.svg isn't a file");
 }
@@ -172,10 +174,10 @@ fn only_an_svg_file_inside_the_folder_is_read() {
 fn a_file_larger_than_the_filter_takes_is_refused() {
     let folder = Folder::new("large");
     let padded = |size: usize| line(2) + &" ".repeat(size - line(2).len());
-    folder.write("most.svg", &padded(32 * 1024));
-    folder.write("more.svg", &padded(32 * 1024 + 1));
+    folder.write("most.svg", &padded(16 * 1024));
+    folder.write("more.svg", &padded(16 * 1024 + 1));
     assert!(folder.read(&one(r#", "icon": "most.svg""#)).is_ok());
-    assert_eq!(folder.problem("more.svg"), "more.svg is over 32 KiB");
+    assert_eq!(folder.problem("more.svg"), "more.svg is over 16 KiB");
 }
 
 #[cfg(unix)]
@@ -186,7 +188,7 @@ fn a_link_is_not_followed() {
     folder.write("in/a.svg", &line(2));
     symlink("in/a.svg", folder.plugin().join("a.svg")).unwrap();
     symlink("in", folder.plugin().join("linked")).unwrap();
-    assert_eq!(folder.problem("a.svg"), "a.svg isn't a file");
+    assert_eq!(folder.problem("a.svg"), "a.svg is a link");
     let why = folder.problem("linked/a.svg");
     assert_eq!(why, "linked/a.svg is in a folder that is missing or a link");
 }
@@ -275,13 +277,41 @@ fn colours_of_its_own_are_refused() {
 }
 
 #[test]
+fn what_rune_draws_unlike_a_browser_is_refused() {
+    for value in [
+        r#"fill="inherit""#,
+        r#"stroke="inherit""#,
+        r#"visibility="hidden""#,
+        r#"visibility="collapse""#,
+    ] {
+        let why = refused(&format!(r#"<path d="M1 1h2" {value}/>"#));
+        assert_eq!(why, format!("can't be used: {value} isn't supported"));
+    }
+    let styled = refused(r#"<path d="M1 1h2" style="visibility: hidden"/>"#);
+    assert!(styled.contains("visibility"), "{styled}");
+}
+
+#[test]
+fn what_takes_long_to_draw_is_refused() {
+    let dashed = refused(r#"<path d="M1 1h2" stroke-dasharray="0 0.5"/>"#);
+    assert_eq!(dashed, "has dashes, which an icon can't have");
+    let shapes = r#"<path d="M1 1h2"/>"#.repeat(33);
+    let commands = format!(r#"<path d="M1 1{}"/>"#, "h1".repeat(512));
+    let points = format!(r#"<polyline points="{}"/>"#, "1 1 ".repeat(257));
+    for inside in [shapes, commands, points] {
+        assert!(refused(&inside).starts_with("can't be used: "));
+    }
+}
+
+#[test]
 fn one_colour_or_none_is_drawn_on_the_image_s_own_square() {
     for paint in [
         "",
         r#"fill="currentColor""#,
         r#"fill="none" stroke="currentColor""#,
         r#"fill="transparent""#,
-        r#"stroke="inherit""#,
+        r#"stroke-dasharray="none""#,
+        r#"display="none""#,
     ] {
         let svg = format!(r#"<svg viewBox="0 0 24 24"><path d="M1 1h2" {paint}/></svg>"#);
         let drawn = drawing(&svg).unwrap();
@@ -310,5 +340,5 @@ fn the_plugin_s_own_is_kept_for_its_page() {
     folder.write("a.svg", &line(2));
     folder.write(FILE, &one(r#", "icon": "a.svg""#));
     let found = crate::find(Path::new(&folder.0), &Records::new());
-    assert_eq!(found.plugins[0].icon, Some(drawn(2)));
+    assert_eq!(found.plugins[0].icon, Some(&*drawn(2)));
 }

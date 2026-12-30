@@ -61,7 +61,9 @@ fn add(popup: &mut Popup) {
         });
     }
     add_shared(popup, &[&LINKED]);
-    popup.plugins[0].icon = sysbeat_plugins::drawing(NO_COLOUR).ok();
+    popup.plugins[0].icon = sysbeat_plugins::drawing(NO_COLOUR)
+        .ok()
+        .map(|drawing| &*drawing.leak());
 }
 
 pub fn overview(popup: &mut Popup) {

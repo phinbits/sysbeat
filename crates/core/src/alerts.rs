@@ -79,7 +79,9 @@ impl Alerts {
                     states = next;
                     due.extend(tell.then_some(gauge));
                 }
-                None => states.retain(|(_, state)| !at.is_empty() && matches!(state, State::Told)),
+                // One that only failed was read all the same.
+                None if reading.is_none() && at.is_empty() => states.clear(),
+                None => states.retain(|(_, state)| matches!(state, State::Told)),
             }
             if !states.is_empty() {
                 self.states.insert(gauge, states);
@@ -336,6 +338,23 @@ mod tests {
         assert_eq!(at(12, AlertAt::default(), None), (0, false));
         at(60, at_90(), Some(cpu(95.0)));
         assert_eq!(at(70, at_90(), Some(cpu(95.0))), (1, true));
+    }
+
+    #[test]
+    fn a_level_turned_off_is_kept_in_mind_through_a_failed_reading() {
+        let start = Instant::now();
+        let mut alerts = Alerts::default();
+        let mut at = |seconds, levels: AlertAt, reading: Reading| {
+            let now = start + Duration::from_secs(seconds);
+            alerts
+                .check([((Module::CPU, 0), levels, Some(&reading))], now)
+                .len()
+        };
+        at(0, at_90(), cpu(95.0));
+        assert_eq!(at(10, at_90(), cpu(95.0)), 1);
+        assert_eq!(at(12, AlertAt::default(), Reading::percent(None)), 0);
+        at(14, at_90(), cpu(95.0));
+        assert_eq!(at(60, at_90(), cpu(95.0)), 0);
     }
 
     #[test]

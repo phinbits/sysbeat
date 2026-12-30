@@ -1,12 +1,12 @@
 //! The popup's page of one module's options. Every change applies and saves at once.
 
 use rune::tok::space;
-use rune::{El, col, row, spacer, text};
+use rune::{El, col, text};
 use sysbeat_core::{Module, Part, Place};
 
 use crate::alert_row::alert_row;
 use crate::chips::{Chip, chip_row, chip_rows, wrapped_chips};
-use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch_row};
+use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, named_row, switch_row};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::settings::Choice;
 use crate::settings_page::{HINT, hint, notes};
@@ -166,11 +166,9 @@ fn reading_row(choice: Choice, paint: Paint) -> El {
 /// For another account or interval.
 fn customize_row(name: &'static str, paint: Paint) -> El {
     let press = move |popup: &mut Popup| popup.customize(name);
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text("Accounts and more").font(BODY).color(paint.theme.text))
-        .child(spacer())
-        .child(button("Customize", paint, press).mr(-space::S2))
+    let name = text("Accounts and more").font(BODY);
+    named_row(
+        name.color(paint.theme.text),
+        button("Customize", paint, press).mr(-space::S2),
+    )
 }

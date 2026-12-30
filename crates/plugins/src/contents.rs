@@ -1,6 +1,5 @@
 //! What a `sysbeat.json` holds: one module, or lists of modules and of styles.
 
-use std::io::Read;
 use std::path::Path;
 
 use rune_json::Value;
@@ -10,7 +9,7 @@ use crate::icon::{self, Icon};
 use crate::manifest::{Manifest, NAME, folder_id};
 use crate::styles::SharedStyle;
 use crate::text::shown_text;
-use crate::{FILE, OLD_FILE, based_on};
+use crate::{FILE, OLD_FILE, based_on, file};
 
 pub const MODULES: &str = "modules";
 pub const STYLES: &str = "styles";
@@ -19,7 +18,7 @@ pub const PROFILES: &str = "profiles";
 /// More would fill the plugin's page. As many as there can be `instances`.
 const MOST: usize = 8;
 /// Of the file, in bytes.
-pub const SIZE: u64 = 64 * 1024;
+const SIZE: usize = 64 * 1024;
 /// The keys of a module, but for `name`, which a list file has too.
 pub const OF_A_MODULE: [&str; 11] = [
     "command",
@@ -47,8 +46,8 @@ pub struct Contents {
 }
 
 impl Contents {
-    pub fn drawing(&self) -> Option<String> {
-        self.icon.as_ref().map(|icon| icon.drawing.clone())
+    pub fn drawing(&self) -> Option<&str> {
+        self.icon.as_ref().map(|icon| &*icon.drawing)
     }
 }
 
@@ -67,19 +66,7 @@ pub fn is_old(folder: &Path) -> bool {
 
 /// The whole file, which is refused when it is too large.
 pub fn text(folder: &Path) -> Result<String, String> {
-    let file = folder.join(FILE);
-    // Before it is opened, as a pipe would then wait for good.
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err(format!("{FILE} isn't a file"));
-    }
-    let mut json = String::new();
-    std::fs::File::open(file)
-        .and_then(|file| file.take(SIZE + 1).read_to_string(&mut json))
-        .map_err(|e| e.to_string())?;
-    if json.len() as u64 > SIZE {
-        return Err(format!("{FILE} is too large"));
-    }
-    Ok(json)
+    file::text(&folder.join(FILE), FILE, SIZE)
 }
 
 pub fn object(json: &str) -> Result<Value, String> {

@@ -11,10 +11,12 @@ pub mod check;
 mod colors;
 mod contents;
 mod declared;
+mod file;
 mod icon;
 mod instances;
 mod manifest;
 mod output;
+mod problem;
 mod process;
 mod recent;
 mod runner;
@@ -30,6 +32,7 @@ pub use added::{
 };
 pub use bundled::customize;
 pub use icon::drawing;
+pub use problem::Problem;
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -41,11 +44,7 @@ pub use colors::{colors, colors_json};
 use contents::Contents;
 use manifest::Manifest;
 pub use styles::{SharedStyle, StyleValues};
-use text::shown;
 
-/// Of a folder's name and of what is wrong with it, in characters.
-const FOLDER: usize = 32;
-const PROBLEM: usize = 200;
 const FILE: &str = "sysbeat.json";
 /// What it was called before the format was public.
 const OLD_FILE: &str = "plugin.json";
@@ -57,7 +56,7 @@ pub struct Found {
     /// Those in the user's folder, one for each folder there.
     pub plugins: Vec<Plugin>,
     /// Why others can't be used.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
 }
 
 /// A folder with a plugin.
@@ -71,7 +70,7 @@ pub struct Plugin {
     pub list: bool,
     pub styles: Vec<SharedStyle>,
     /// The drawing of its own, for its page's row.
-    pub icon: Option<String>,
+    pub icon: Option<&'static str>,
     /// Where it is from, if it was added by link.
     pub added: Option<Added>,
     /// Whether its files aren't the downloaded ones any more.
@@ -112,7 +111,7 @@ fn find(folder: &Path, records: &Records) -> Found {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return found,
         Err(error) => {
-            found.problems.push(format!("Plugins folder: {error}"));
+            found.problems.push(Problem::of_all(&error.to_string()));
             return found;
         }
     };
@@ -138,7 +137,7 @@ fn look_into(folder: &Path, (id, added): (&str, Option<&Added>), found: &mut Fou
             name: contents.as_ref().map_or(id, |c| &c.name).to_owned(),
             list: contents.as_ref().is_ok_and(|c| c.list),
             styles: contents.as_ref().map_or(Vec::new(), |c| c.styles.clone()),
-            icon: contents.as_ref().ok().and_then(Contents::drawing),
+            icon: contents.as_ref().ok().and_then(Contents::drawing).map(kept),
             added: added.cloned(),
             changed: stamp.as_ref().is_some_and(|(_, changed)| *changed),
         });
@@ -151,27 +150,20 @@ fn look_into(folder: &Path, (id, added): (&str, Option<&Added>), found: &mut Fou
                 found.modules.push(module(manifest));
             }
         }
-        Err(problem) => found.problems.push(said(folder, &problem)),
+        Err(why) => found.problems.push(Problem::of_plugin(id, &why)),
     }
 }
 
-/// The same text for as long as the app lives. There are only as many as folders.
-fn kept(id: &str) -> &'static str {
+/// The same text for as long as the app lives. There are only as many as folders and their icons.
+fn kept(text: &str) -> &'static str {
     static KNOWN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(same) = known.iter().find(|known| **known == id) {
+    if let Some(same) = known.iter().find(|known| **known == text) {
         return same;
     }
-    let id = &*String::leak(id.to_owned());
-    known.push(id);
-    id
-}
-
-/// What is wrong with the plugin in `folder`, as the user gets to read it.
-fn said(folder: &Path, problem: &str) -> String {
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let (name, problem) = (shown(&name, FOLDER), shown(problem, PROBLEM));
-    format!("Plugin {name}: {problem}")
+    let text = &*String::leak(text.to_owned());
+    known.push(text);
+    text
 }
 
 /// The same module for the same manifest, so that looking again changes nothing. A description

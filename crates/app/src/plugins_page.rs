@@ -126,8 +126,8 @@ pub fn module_row(choice: Choice, paint: Paint) -> El {
 
 /// The name of a plugin that has a page, and how many of its modules are on.
 fn plugin_row((plugin, settings): (&Plugin, &Settings), paint: Paint) -> El {
-    // The plug that all outside plugins share.
-    let icon = plugin.icon.as_deref().unwrap_or(Info::PERCENT.icon);
+    // Without one of its own it has the plug.
+    let icon = plugin.icon.unwrap_or(Info::PERCENT.icon);
     let theme = paint.theme;
     let modules = settings.modules.iter().filter(|c| plugin.has(c.module));
     let (count, on) = (

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use sysbeat_core::{Backing, BarWidth, Coloring, LabelAt, Part, Style};
 
+use crate::Problem;
 use crate::contents::{Contents, parse};
 
 fn read(json: &str) -> Result<Contents, String> {
@@ -183,8 +184,9 @@ fn a_folder_with_the_old_file_says_to_rename_it() {
     .unwrap();
     let found = super::find(&root);
     assert!(found.modules.is_empty() && found.plugins.is_empty());
+    let problems: Vec<_> = found.problems.iter().map(Problem::to_string).collect();
     assert_eq!(
-        found.problems,
+        problems,
         ["Plugin weather: rename its plugin.json to sysbeat.json"]
     );
     std::fs::remove_dir_all(&root).unwrap();

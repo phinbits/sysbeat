@@ -144,7 +144,8 @@ where the app keeps plugins. README.md only introduces plugins and links there.
 - `uses` (`uses.rs`, `worker/hand.rs`) hands a command other modules' latest readings, kept in memory only.
   It never turns a module on (`Need::all`), and a plugin that has it can't be used, so there are no loops.
 - Each of `instances` is a module with its own key, `plugin.<folder>.<id>`, and its own command.
-- An icon (`icon.rs`) is a stranger's SVG: only what Rune's filter makes of it may reach Rune. `based_on`
+- An icon (`icon.rs`) is a stranger's SVG: only what Rune's filter makes of it may reach Rune. Its
+  `LIMITS` bound how long one takes to draw, so measure the slowest one before raising any. `based_on`
   copies no file, so bundled icons are embedded in `bundled.rs`. The app keeps drawings by what they draw.
 - `based_on` (`based_on.rs`) completes a `sysbeat.json` with a bundled plugin's top-level keys. The result
   is an outside plugin like any other. Only bundled ones can be named, so there are no chains.

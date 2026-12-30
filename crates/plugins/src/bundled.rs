@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::icon::{self, Icon};
 use crate::manifest::Manifest;
-use crate::{FILE, Found, contents, module, tools, usage};
+use crate::{FILE, Found, Problem, contents, module, tools, usage};
 
 struct Bundled {
     name: &'static str,
@@ -42,9 +42,7 @@ pub fn bundled(folder: &Path) -> Found {
     for plugin in ALL.iter().filter(own).filter(|p| (p.here)()) {
         match plugin.manifests() {
             Ok(manifests) => found.modules.extend(manifests.into_iter().map(module)),
-            Err(problem) => found
-                .problems
-                .push(format!("Plugin {}: {problem}", plugin.name)),
+            Err(why) => found.problems.push(Problem::of_plugin(plugin.name, &why)),
         }
     }
     found
