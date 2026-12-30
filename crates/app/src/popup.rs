@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use rune::tok::{self, Theme, radius};
 use rune::{AppHandle, Color, Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col};
 use sysbeat_core::{Label, Module};
+use sysbeat_plugins::Plugin;
 
+use crate::downloads::{Downloader, Job, Note, downloader};
 use crate::facts::{Facts, Watch};
 use crate::login::{self, Login};
 use crate::monitor::{Data, Monitor, View};
@@ -15,8 +17,8 @@ use crate::reorder::Lifted;
 use crate::settings::{Place, Settings};
 use crate::typed::Field;
 use crate::{
-    catalog, default_style_page, limit_page, options_page, panel, plugins_page, profiles_page,
-    settings_page, stats, style_page, top,
+    catalog, consent_page, default_style_page, limit_page, options_page, panel, plugin_page,
+    plugins_page, profiles_page, settings_page, stats, style_page, top,
 };
 
 /// Rounded corners need a transparent window, and off macOS Rune draws those on the GPU only.
@@ -49,6 +51,10 @@ pub enum Page {
     DefaultStyle(Who),
     /// All plugins.
     Plugins(Who),
+    /// All of one plugin, by its folder.
+    Plugin(&'static str, Who),
+    /// What a module of somebody else's would run, before it is turned on.
+    Consent(Module, Who),
     Profiles,
     Profile(u64),
 }
@@ -62,9 +68,33 @@ impl Page {
             | Self::Limit(_, _, who)
             | Self::Style(_, _, who)
             | Self::DefaultStyle(who)
-            | Self::Plugins(who) => who,
+            | Self::Plugins(who)
+            | Self::Plugin(_, who)
+            | Self::Consent(_, who) => who,
             Self::Profile(id) => Some(id),
             Self::Overview | Self::Module(_) | Self::Profiles => None,
+        }
+    }
+
+    /// The module it is about, and the slot of its gauge.
+    fn module(self) -> Option<(Module, usize)> {
+        match self {
+            Self::Module(module) | Self::Options(module, _) | Self::Consent(module, _) => {
+                Some((module, 0))
+            }
+            Self::Limit(module, slot, _) | Self::Style(module, slot, _) => Some((module, slot)),
+            _ => None,
+        }
+    }
+
+    fn with(self, module: Module) -> Self {
+        match self {
+            Self::Module(_) => Self::Module(module),
+            Self::Options(_, who) => Self::Options(module, who),
+            Self::Consent(_, who) => Self::Consent(module, who),
+            Self::Limit(_, slot, who) => Self::Limit(module, slot, who),
+            Self::Style(_, slot, who) => Self::Style(module, slot, who),
+            page => page,
         }
     }
 }
@@ -89,6 +119,16 @@ pub struct Popup {
     pub save_error: Option<String>,
     pub alert_note: Option<String>,
     pub plugin_note: Option<String>,
+    /// Those in the user's folder.
+    pub plugins: Vec<Plugin>,
+    /// Whether the field for a link is open, and what is typed into it.
+    pub linking: bool,
+    pub link: TextEdit,
+    /// The download that is going on.
+    pub job: Option<Job>,
+    /// What came of the last one.
+    pub note: Option<Note>,
+    pub downloader: Downloader,
     pub lifted: Option<Lifted>,
     pub handle: AppHandle<Popup>,
     page: Page,
@@ -98,7 +138,7 @@ pub struct Popup {
     data: HashMap<Module, Data>,
     /// Of any other.
     unknown: Data,
-    monitor: Monitor,
+    pub monitor: Monitor,
     /// What the profiles need to know, and what is known of it.
     facts: (Watch, Facts),
     closed_at: Option<Instant>,
@@ -124,7 +164,11 @@ impl Paint {
 }
 
 impl Popup {
-    pub fn new(monitor: Monitor, profiles: Profiles, handle: AppHandle<Popup>) -> Self {
+    pub fn new(
+        monitor: Monitor,
+        (profiles, plugins): (Profiles, Vec<Plugin>),
+        handle: AppHandle<Popup>,
+    ) -> Self {
         let mut popup = Self {
             settings: profiles.normal.clone(),
             profiles,
@@ -139,6 +183,12 @@ impl Popup {
             save_error: None,
             alert_note: None,
             plugin_note: None,
+            plugins,
+            linking: false,
+            link: TextEdit::new(""),
+            job: None,
+            note: None,
+            downloader: downloader(handle.clone()),
             lifted: None,
             handle,
             page: Page::Overview,
@@ -235,6 +285,9 @@ impl Popup {
     fn enter(&mut self, page: Page) {
         // For the page that is left.
         self.take_typed();
+        if self.shows_note() {
+            self.note = None;
+        }
         self.page = page;
         self.lifted = None;
         self.confirming = None;
@@ -250,7 +303,7 @@ impl Popup {
                 login::refresh(&mut self.login, &self.handle);
                 self.find_plugins();
             }
-            Page::Plugins(_) => self.find_plugins(),
+            Page::Plugins(_) | Page::Plugin(..) => self.find_plugins(),
             Page::Profile(id) => self.name = TextEdit::new(self.profiles.name(Some(id))),
             Page::Options(module, _) => self.edit_label(module, 0),
             Page::Limit(module, slot, _) => self.edit_label(module, slot),
@@ -263,12 +316,23 @@ impl Popup {
         self.label = TextEdit::new(label.text());
     }
 
+    /// Whether the page is where the note about a download stands.
+    fn shows_note(&self) -> bool {
+        match (&self.note, self.page) {
+            (Some((None, _)), Page::Plugins(_)) => true,
+            (Some((Some(about), _)), Page::Plugin(id, _)) => *about == id,
+            _ => false,
+        }
+    }
+
     /// Plugins may have come, gone or changed since the last look.
-    fn find_plugins(&mut self) {
+    pub fn find_plugins(&mut self) {
         if catalog::plugin_folder(&self.profiles.prefs).is_none() {
             return;
         }
+        self.forget_gone();
         let found = catalog::find(&self.profiles.prefs);
+        self.plugins = found.plugins;
         self.plugin_note = found.problems.into_iter().next();
         let known = &self.settings.modules;
         let same = |m: &Module| known.iter().any(|c| c.module == *m);
@@ -276,6 +340,40 @@ impl Popup {
             self.profiles.reload(&found.modules);
             self.apply();
         }
+        self.renew_pages();
+    }
+
+    /// The module of the same name as there is now.
+    pub fn module_like(&self, module: Module) -> Option<Module> {
+        let mut modules = self.settings.modules.iter().map(|c| c.module);
+        modules.find(|m| m.key == module.key)
+    }
+
+    /// Has the pages be about the modules and plugins that there are now, without those that are
+    /// about one that is gone.
+    fn renew_pages(&mut self) {
+        let trail = std::mem::take(&mut self.trail);
+        self.trail = trail.into_iter().filter_map(|p| self.renewed(p)).collect();
+        match self.renewed(self.page) {
+            Some(page) if page == self.page => {}
+            Some(page @ Page::Module(_)) => self.enter(page),
+            Some(page) => {
+                self.typing = None;
+                self.page = page;
+            }
+            None => self.back(),
+        }
+    }
+
+    fn renewed(&self, page: Page) -> Option<Page> {
+        if let Page::Plugin(id, _) = page {
+            return self.plugins.iter().any(|p| p.id == id).then_some(page);
+        }
+        let Some((old, slot)) = page.module() else {
+            return Some(page);
+        };
+        let module = self.module_like(old)?;
+        (slot < module.bars.len().max(1)).then(|| page.with(module))
     }
 
     pub fn open_plugins(&mut self) {
@@ -367,22 +465,27 @@ impl Popup {
         self.change(|settings| settings.set(module, |c| c.faces[slot].label = label));
     }
 
-    /// The first press only asks for a second.
-    pub fn end(&mut self, id: u64, ending: Ending) {
-        if self.confirming != Some(ending) {
-            self.confirming = Some(ending);
-            return;
+    /// The first press only asks for a second. Returns whether this is that.
+    pub fn confirmed(&mut self, ending: Ending) -> bool {
+        let again = self.confirming == Some(ending);
+        self.confirming = (!again).then_some(ending);
+        again
+    }
+
+    pub fn reset_profile(&mut self, id: u64) {
+        if self.confirmed(Ending::Reset) {
+            self.profiles.reset(Some(id));
+            self.save();
         }
-        self.confirming = None;
-        match ending {
-            Ending::Reset => self.profiles.reset(Some(id)),
-            Ending::Delete => {
-                self.profiles.remove(Some(id));
-                self.trail.retain(|page| page.profile() != Some(id));
-                self.back();
-            }
+    }
+
+    pub fn delete_profile(&mut self, id: u64) {
+        if self.confirmed(Ending::Delete) {
+            self.profiles.remove(Some(id));
+            self.trail.retain(|page| page.profile() != Some(id));
+            self.back();
+            self.save();
         }
-        self.save();
     }
 
     /// What the conditions of profiles depend on has changed.
@@ -391,14 +494,14 @@ impl Popup {
         self.apply();
     }
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let saved = self.profiles.save();
         self.save_error = saved.err().map(|e| format!("Not saved: {e}"));
         self.apply();
     }
 
     /// Puts the settings of the active profile to use.
-    fn apply(&mut self) {
+    pub fn apply(&mut self) {
         let watch = self.profiles.watch();
         if watch != self.facts.0 {
             self.facts = (watch, Facts::read(watch));
@@ -454,6 +557,8 @@ impl Popup {
             Page::Style(module, slot, _) => style_page::height(self, (module, slot)),
             Page::DefaultStyle(_) => default_style_page::height(self),
             Page::Plugins(_) => plugins_page::height(self),
+            Page::Plugin(id, _) => plugin_page::height(self, id),
+            Page::Consent(module, _) => consent_page::height(self, module),
             Page::Profiles => profiles_page::list_height(self),
             Page::Profile(id) => profiles_page::height(self, id),
         };
@@ -505,6 +610,8 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         Page::Style(module, slot, _) => style_page::view(popup, (module, slot), paint),
         Page::DefaultStyle(_) => default_style_page::view(popup, paint),
         Page::Plugins(_) => plugins_page::view(popup, paint),
+        Page::Plugin(id, _) => plugin_page::view(popup, id, paint),
+        Page::Consent(module, _) => consent_page::view(popup, module, paint),
         Page::Profiles => profiles_page::list(popup, paint),
         Page::Profile(id) => profiles_page::one(popup, id, paint),
     };

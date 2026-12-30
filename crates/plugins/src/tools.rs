@@ -54,6 +54,17 @@ pub fn path() -> OsString {
     env::join_paths(folders()).unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default())
 }
 
+/// The `curl` that comes with the system, and no other.
+pub fn curl() -> Option<PathBuf> {
+    let program = if cfg!(windows) {
+        let system = env::var_os("SystemRoot").map(PathBuf::from)?;
+        system.join("System32\\curl.exe")
+    } else {
+        PathBuf::from("/usr/bin/curl")
+    };
+    Some(program).filter(|program| program.is_file())
+}
+
 /// The file that running `name` would start.
 pub fn find(name: &str) -> Option<PathBuf> {
     find_in(&folders(), name)

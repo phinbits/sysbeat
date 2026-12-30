@@ -70,13 +70,7 @@ fn from_file(file: &Path) -> Option<String> {
 
 /// The status and the body.
 fn request(key: &str) -> Result<(String, String), String> {
-    let program = if cfg!(windows) {
-        let system = env::var_os("SystemRoot").map(PathBuf::from);
-        system.map(|root| root.join("System32\\curl.exe"))
-    } else {
-        Some(PathBuf::from("/usr/bin/curl"))
-    };
-    let program = program.filter(|p| p.is_file()).ok_or("curl is missing")?;
+    let program = tools::curl().ok_or("curl is missing")?;
     let mut command = cli::command(&program).map_err(|_| "Can't run curl")?;
     // `-q` first: no settings of the user's own.
     command

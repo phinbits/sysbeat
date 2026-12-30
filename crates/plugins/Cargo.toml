@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 sysbeat-core.workspace = true
+# For the files of plugins added by link.
+sha2 = { version = "0.11", default-features = false }
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [target.'cfg(unix)'.dependencies]

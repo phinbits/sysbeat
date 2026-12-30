@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use crate::instances::{Instance, instances};
 use crate::runner::Runner;
 use crate::text::{shown, shown_text};
 use crate::uses::uses;
-use crate::{based_on, tools, usage};
+use crate::{KEY, based_on, contents, tools, usage};
 
 const INTERVAL: u64 = 10;
 const LONGEST_INTERVAL: u64 = 24 * 60 * 60;
@@ -19,17 +18,16 @@ pub const NAME: usize = 24;
 pub const LABEL: usize = 4;
 /// More belongs in a script.
 const COMMAND: usize = 300;
-/// Of the file, in bytes.
-pub const SIZE: u64 = 64 * 1024;
 /// Room in the gauge, in characters.
 const CHARS: std::ops::RangeInclusive<u64> = 3..=10;
 const CHAR_WIDTH: f32 = 6.5;
 
-/// One module of a checked `plugin.json`.
+/// One module of a checked `sysbeat.json`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub folder: PathBuf,
-    /// The folder's name, which tells plugins apart, then the instance's id if there are any.
+    /// The folder's name, which tells plugins apart, then the id of the instance or of the entry of
+    /// `modules` if there are any.
     id: String,
     name: String,
     label: String,
@@ -47,54 +45,20 @@ pub struct Manifest {
     pub uses: Vec<String>,
     /// The plugin's name if it comes with the app.
     pub bundled: Option<&'static str>,
+    /// For a plugin added by link, what stands for its version and files.
+    pub stamp: Option<String>,
 }
 
 impl Manifest {
-    pub fn read(folder: &Path, file: &str) -> Result<Vec<Self>, String> {
-        let mut json = String::new();
-        std::fs::File::open(folder.join(file))
-            .and_then(|file| file.take(SIZE + 1).read_to_string(&mut json))
-            .map_err(|e| e.to_string())?;
-        if json.len() as u64 > SIZE {
-            return Err("plugin.json is too large".into());
-        }
-        Self::parse(folder, &json)
+    /// A file that is one module, or one for each entry of `instances`.
+    pub fn parse(folder: &Path, json: &str) -> Result<Vec<Self>, String> {
+        Self::whole(folder, &based_on::resolve(contents::object(json)?)?)
     }
 
-    /// One manifest, or one for each entry of `instances`.
-    pub fn parse(folder: &Path, json: &str) -> Result<Vec<Self>, String> {
-        let id = folder.file_name().unwrap_or_default().to_string_lossy();
-        if !is_id(&id) {
-            return Err("name its folder with letters, digits, - and _".into());
-        }
-        let json = rune_json::parse_owned(json).map_err(|e| e.to_string())?;
-        if json.as_object().is_none() {
-            return Err("plugin.json isn't an object".into());
-        }
-        let json = based_on::resolve(json)?;
-        let name = shown_text(&json, "name", NAME)?.ok_or("name is missing")?;
-        let label = shown_text(&json, "label", LABEL)?;
-        let interval = number(&json, "interval", 1..=LONGEST_INTERVAL)?.unwrap_or(INTERVAL);
-        let percent = match json.get("percent") {
-            None => false,
-            Some(percent) => percent.as_bool().ok_or("percent isn't true or false")?,
-        };
-        let base = Self {
-            folder: folder.to_owned(),
-            id: id.into_owned(),
-            label: label.unwrap_or_else(|| label_of(&name)),
-            name,
-            command: command(&json)?,
-            interval: Duration::from_secs(interval),
-            percent,
-            chars: number(&json, "chars", CHARS)?.unwrap_or(LABEL as u64),
-            colors: colors::suggested(&json, percent)?,
-            bars: declared::bars(&json, percent)?,
-            options: declared::options(&json)?,
-            uses: uses(&json)?,
-            bundled: None,
-        };
-        let all = match instances(&json)? {
+    /// The same of what is already read and completed.
+    pub fn whole(folder: &Path, json: &Value) -> Result<Vec<Self>, String> {
+        let base = Self::one(folder, folder_id(folder)?, json)?;
+        let all = match instances(json)? {
             None => vec![base],
             Some(list) => {
                 let all = list.into_iter().map(|one| base.instance(one));
@@ -102,6 +66,47 @@ impl Manifest {
             }
         };
         Ok(all.into_iter().map(Self::paced).collect())
+    }
+
+    /// An entry of `modules`.
+    pub fn entry(folder: &Path, json: &Value) -> Result<Self, String> {
+        let id = declared::id(json, "a module")?;
+        let read = || {
+            if json.get("instances").is_some() {
+                return Err("an entry of modules can't have instances".into());
+            }
+            let json = based_on::resolve(json.clone())?;
+            Self::one(folder, format!("{}.{id}", folder_id(folder)?), &json)
+        };
+        read()
+            .map(Self::paced)
+            .map_err(|why: String| format!("module {id}: {why}"))
+    }
+
+    fn one(folder: &Path, id: String, json: &Value) -> Result<Self, String> {
+        let name = shown_text(json, "name", NAME)?.ok_or("name is missing")?;
+        let label = shown_text(json, "label", LABEL)?;
+        let interval = number(json, "interval", 1..=LONGEST_INTERVAL)?.unwrap_or(INTERVAL);
+        let percent = match json.get("percent") {
+            None => false,
+            Some(percent) => percent.as_bool().ok_or("percent isn't true or false")?,
+        };
+        Ok(Self {
+            folder: folder.to_owned(),
+            id,
+            label: label.unwrap_or_else(|| label_of(&name)),
+            name,
+            command: command(json)?,
+            interval: Duration::from_secs(interval),
+            percent,
+            chars: number(json, "chars", CHARS)?.unwrap_or(LABEL as u64),
+            colors: colors::suggested(json, percent)?,
+            bars: declared::bars(json, percent)?,
+            options: declared::options(json)?,
+            uses: uses(json)?,
+            bundled: None,
+            stamp: None,
+        })
     }
 
     fn instance(&self, instance: Instance) -> Result<Self, String> {
@@ -128,7 +133,7 @@ impl Manifest {
     }
 
     /// How often the user can make it run at the most. Only the app's own usage commands go below
-    /// the interval their `plugin.json` says.
+    /// the interval their `sysbeat.json` says.
     pub fn shortest(&self) -> Duration {
         match self.usage_tool() {
             Some(_) => self.floor(),
@@ -159,8 +164,11 @@ impl Manifest {
         let leak = |text: String| &*Box::leak(text.into_boxed_str());
         let manifest = self.clone();
         let start = move || Runner::start(&manifest);
+        let command = display(&self.command);
+        // On a line of its own, so that no command alone can read the same.
+        let stamped = self.stamp.as_ref().map(|s| format!("{command}\n{s}"));
         let described = Info {
-            key: leak(format!("plugin.{}", self.id)),
+            key: leak(format!("{KEY}{}", self.id)),
             name: leak(self.name.clone()),
             label: leak(self.label.clone()),
             width: self.chars as f32 * CHAR_WIDTH,
@@ -171,7 +179,8 @@ impl Manifest {
             shortest: self.shortest(),
             options: Vec::leak(self.options.iter().map(Setting::info).collect()),
             uses: Box::leak(self.uses.iter().cloned().map(leak).collect()),
-            command: Some(leak(display(&self.command))),
+            command: Some(leak(command)),
+            approval: stamped.map(leak),
             customize: self.bundled,
             start: Box::leak(Box::new(move || Ok(Box::new(start()) as _))),
             ..Info::PERCENT
@@ -200,10 +209,24 @@ fn label_of(name: &str) -> String {
     shown(&name.to_uppercase(), LABEL)
 }
 
-/// What may name a folder or an instance.
+pub fn folder_id(folder: &Path) -> Result<String, String> {
+    let id = folder.file_name().unwrap_or_default().to_string_lossy();
+    if !is_id(&id) {
+        return Err("name its folder with letters, digits, - and _".into());
+    }
+    Ok(id.into_owned())
+}
+
+/// Of a folder's name and of any other id.
+pub const ID: usize = 32;
+
+/// What may name a folder, or an entry of a list.
 pub fn is_id(id: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    !id.is_empty() && id.len() <= 32 && id.chars().all(plain)
+    !id.is_empty() && id.len() <= ID && id.chars().all(is_id_char)
+}
+
+pub fn is_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
 }
 
 fn number(

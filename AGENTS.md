@@ -9,7 +9,7 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
   framework, no window code.
 - `crates/plugins`: modules that a command measures: the user's own, and the bundled ones. No UI
   framework either, only Rune's JSON parser.
-- `plugins/`: the `plugin.json` of each bundled plugin, embedded into the app.
+- `plugins/`: the `sysbeat.json` of each bundled plugin, embedded into the app.
 - `skills/sysbeat-plugin/`: the agent skill for writing plugins. Its `references/format.md` is the
   one description of the plugin format.
 - `crates/taskbar`: the strip on the Windows taskbar, on plain Win32, and on macOS the check whether
@@ -66,6 +66,8 @@ everyone wants.
 The main settings page lists the built-in modules and only the plugins that are on
 (`Settings::listed`), so that it stays short. All plugins are on the Plugins page (`plugins_page.rs`).
 Moving a row moves it next to the rows in sight, and those hidden keep their place among the others.
+A plugin that was added by link or has a list file is one row there, and leads to its own page
+(`plugin_page.rs`). Where it is from, its version, "Update" and "Remove" are only on that one.
 Keep the main page lean: a new setting goes onto the page it belongs to, not a new row there. How a
 gauge looks goes onto the style pages, which share their rows (`style_rows.rs`, `color_row.rs`). What a
 module or limit does goes onto its own page. A number of the user's own is typed into the one small
@@ -94,6 +96,11 @@ worker the active settings only: neither knows about profiles.
   row has chips for (`OWN_LEVELS`).
 - No two of these names may ever be the same, whatever ids a plugin has: else a value picked for one
   could be the command that turns another on. Ids have no colon, so a new kind of name needs its own form.
+- A plugin can't share profiles yet: `profiles` in its file is reserved, and `check` says so. Once it can,
+  a profile from a plugin must never turn on a module that the user hasn't allowed.
+- Beside the profiles, the file has `added_plugins`, where each plugin added by link is from with its
+  version and hashes, and `allowed_plugins`, what the user allowed last of each outside module
+  (`catalog.rs`). Neither is part of a profile.
 - `style_version` tells a file apart from one before the default style, which `migrate.rs` converts. The
   result is in use at once, also when it can't be saved. The backup of the old values leaves the file last,
   once a save had all of it (`profiles/store.rs`).
@@ -108,16 +115,22 @@ where the app keeps plugins. README.md only introduces plugins and links there.
 
 - Put nothing but settings into the settings folder, `dev.sysbeat.app`: with a folder inside, macOS takes
   it for an app and refuses every write.
-- Outside modules are off until the user turns them on, on the page that shows the whole command, directly
-  below the switch: that page can be longer than the screen. Never run one before that: it has all the
-  user's rights. Bundled ones show no command (`shown_command`), as theirs is the app itself, so the list
-  turns them on at once. One in the user's folder, also what "Customize" makes, is an outside one.
-- What is saved as "enabled" is the command itself, so a changed one is off again. How `manifest.rs`
-  spells it (`display`) must therefore not change either.
+- Outside modules are off until the user turns them on, on the page that asks (`consent_page.rs`). It shows
+  the whole command above its button. Never run one before that: it has all the user's rights. Every
+  switch goes through `Popup::flip`, which opens that page unless this very version was allowed before.
+  Bundled ones turn on at once, as their command is the app itself. One in the user's folder, also what
+  "Customize" makes, is an outside one.
+- What is saved as "enabled" is what was allowed (`Module::allowed`), so a changed one is off again: the
+  command, and for a plugin added by link also its version and files (`Added::stamp`). How `manifest.rs`
+  spells the command (`display`) must therefore not change either.
+- A file has one module, or `modules` and `styles` (`contents.rs`). An entry of `modules` has the key
+  `plugin.<folder>.<id>`, as one of `instances` has.
+- A style (`styles.rs`) is only values that the settings file knows too. Picking one copies them, and
+  nothing leads back to the plugin.
 - A run starts only while its module is needed. One that is going then has until the meter is dropped,
   so that it can end and be remembered. When it ends or the meter is dropped, all it started is killed
   without a warning (`process.rs`): its process group, or on Windows its job.
-- What it says and its `plugin.json` are untrusted: every text to show goes through `text.rs`,
+- What it says and its `sysbeat.json` are untrusted: every text to show goes through `text.rs`,
   `output.rs` checks the output, and `declared.rs` checks `bars` and `options`.
 - Options reach a command only as `SYSBEAT_OPTION_<ID>` variables with declared values (`runner/schedule.rs`),
   never in its command line, which is what the user allowed.
@@ -130,12 +143,27 @@ where the app keeps plugins. README.md only introduces plugins and links there.
 - `uses` (`uses.rs`, `worker/hand.rs`) hands a command other modules' latest readings, kept in memory only.
   It never turns a module on (`Need::all`), and a plugin that has it can't be used, so there are no loops.
 - Each of `instances` is a module with its own key, `plugin.<folder>.<id>`, and its own command.
-- `based_on` (`based_on.rs`) completes a `plugin.json` with a bundled plugin's top-level keys. The result
+- `based_on` (`based_on.rs`) completes a `sysbeat.json` with a bundled plugin's top-level keys. The result
   is an outside plugin like any other. Only bundled ones can be named, so there are no chains.
 - `sysbeat check <folder>` (`check.rs`) is for whoever writes a plugin. `main` enters it before anything
   of the app. It reads with the app's own code, runs each command once and reads no settings. A new key
   goes into its list of known ones too (`check/keys.rs`). On unix it catches SIGINT, SIGTERM and SIGHUP
   to stop the running command (`process.rs`). The app and `sysbeat usage` catch none.
+
+## Plugins from GitHub
+
+`crates/plugins/src/added.rs` downloads them, and `downloads.rs` in the app puts them into place. The repo
+is a stranger's, so all of it is untrusted.
+
+- `Link` takes a link apart and checks each piece. Every address is built from those pieces, and reaches
+  `curl` on its standard input. Nothing from outside is ever an argument, and only HTTPS is followed.
+- The list of files is checked before anything is downloaded: names (`paths.rs`), sizes, no symlinks, no
+  submodules. Files are downloaded under numbers and get their names in a folder of the app's own.
+- A download goes into `incoming` beside the plugins folder, never into it. It is read there with the
+  app's own code, and moved only when it is good. What a crash leaves there goes at the next start.
+- An update replaces only downloaded files, and puts the old ones back if one can't be replaced
+  (`swap.rs`). `Monitor::take_away` first waits until nothing of the old version runs.
+- Where a plugin is from stays in the app's settings. A file in its folder could claim anything.
 
 ## Bundled plugins
 
@@ -193,7 +221,8 @@ lints.
 
 - Never change `APP_ID`, or the keys of modules, toggles, `Part`, `Place`, `When`, `BarWidth`,
   `Backing`, `Corners`, `LabelAt`, `Limits` and `Swatch`, or the ids of the bundled plugins' bars: saved settings and
-  the login entry depend on them. `Swatch` keys are in `plugin.json` too.
+  the login entry depend on them. The keys of `Part`, `BarWidth`,
+  `Backing`, `Corners`, `LabelAt`, `Limits` and `Swatch` are in `sysbeat.json` too.
 - Gauges are drawn in one ink unless a module has a color. Without one the look must stay the same, and
   the menu bar image a template. With one, `menu_bar_dark` says what ink the plain parts need.
 - Redraw only when a displayed value changed. The app must stay close to idle: with nothing shown it
@@ -203,7 +232,8 @@ lints.
   which adapters are hardware, so VPN and WSL traffic would count twice.
 - On macOS, list processes with `ps`, not sysinfo, which can't see those of other users.
 - The app itself contacts two outside servers: one tells the public IP, the other's answer time is
-  the latency. Both only while the network panel is open, and each has a switch.
+  the latency. Both only while the network panel is open, and each has a switch. GitHub is a third, only
+  when the user presses "Add" or "Update".
 - The only requests that may run in the background are those of the usage modules: only once the
   user turned one on, only while it is needed, and at least 5 minutes apart (`usage::shortest`). Add
   no others.

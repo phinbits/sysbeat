@@ -32,6 +32,8 @@ pub struct State {
     pub data: HashMap<Module, Data>,
     /// Counts the changes the sampler thread should act on at once.
     pub requests: u64,
+    /// The last of them that the thread has acted on. `None` while it doesn't run.
+    pub answered: Option<u64>,
     pub run: Run,
 }
 
@@ -97,6 +99,7 @@ impl Monitor {
             facts: Default::default(),
             data: HashMap::new(),
             requests: 0,
+            answered: None,
             run: Run::On,
         });
         Self(Arc::new(Shared {
@@ -183,6 +186,7 @@ impl Monitor {
 
     /// Samples until `stop`.
     pub fn start(self, listener: Listener) -> Result<(), Box<dyn Error>> {
+        self.answer(0);
         let worker = Worker::new(self, listener);
         std::thread::Builder::new()
             .name("sampler".into())
@@ -200,8 +204,27 @@ impl Monitor {
     }
 
     pub fn stopped(&self) {
-        self.lock().run = Run::Stopped;
+        let mut state = self.lock();
+        (state.run, state.answered) = (Run::Stopped, None);
         self.0.changed.notify_all();
+    }
+
+    /// The thread has done all that was asked of it up to `request`.
+    pub fn answer(&self, request: u64) {
+        self.lock().answered = Some(request);
+        self.0.changed.notify_all();
+    }
+
+    /// Takes modules away until the next `apply`, and waits until nothing of them runs any more.
+    /// Returns whether that is so.
+    pub fn take_away(&self, is_one: impl Fn(Module) -> bool) -> bool {
+        const PATIENCE: Duration = Duration::from_secs(2);
+        self.ask(|state| state.settings.modules.retain(|c| !is_one(c.module)));
+        let state = self.lock();
+        let asked = state.requests;
+        let running = |state: &mut State| state.answered.is_some_and(|done| done < asked);
+        let waited = self.0.changed.wait_timeout_while(state, PATIENCE, running);
+        !waited.unwrap_or_else(PoisonError::into_inner).1.timed_out()
     }
 
     fn ask(&self, change: impl FnOnce(&mut State)) {

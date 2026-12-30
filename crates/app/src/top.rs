@@ -11,6 +11,8 @@ use crate::profiles::Who;
 use crate::settings::HISTORY_WINDOW;
 
 pub const HEIGHT: f32 = 24.0;
+/// A plugin may have a name that would leave no room for the title.
+const LONGEST_BACK: f32 = 130.0;
 
 pub fn view(popup: &Popup, paint: Paint) -> El {
     let line = row().key("top").w_full().h(HEIGHT).center_y();
@@ -53,24 +55,28 @@ fn title(popup: &Popup, paint: Paint) -> El {
     let title = match (popup.page(), popup.previous()) {
         // The way back has the module's name already.
         (Page::Options(..), Page::Module(_)) => Cow::Borrowed("Settings"),
-        (page, _) => name(page),
+        (page, _) => name(popup, page),
     };
-    text(title)
+    text(title.into_owned())
         .font(type_::TITLE)
         .color(paint.theme.text)
         .truncate()
         .shrink()
 }
 
-fn name(page: Page) -> Cow<'static, str> {
+fn name(popup: &Popup, page: Page) -> Cow<'_, str> {
     let name = match page {
         Page::Overview => "Overview",
-        Page::Module(module) | Page::Options(module, _) => module.name,
+        Page::Module(module) | Page::Options(module, _) | Page::Consent(module, _) => module.name,
         Page::Limit(module, slot, _) => return module.gauge_name(slot).into(),
         Page::Style(module, slot, _) => return format!("{} style", module.gauge_name(slot)).into(),
         Page::Settings(_) => "Settings",
         Page::DefaultStyle(_) => "Default style",
         Page::Plugins(_) => "Plugins",
+        Page::Plugin(id, _) => {
+            let plugin = popup.plugins.iter().find(|p| p.id == id);
+            plugin.map_or(id, |plugin| &plugin.name)
+        }
         Page::Profiles => "Profiles",
         Page::Profile(_) => "Profile",
     };
@@ -84,20 +90,25 @@ fn whose(page: Page) -> Who {
         | Page::Limit(_, _, who)
         | Page::Style(_, _, who)
         | Page::DefaultStyle(who)
-        | Page::Plugins(who) => who,
+        | Page::Plugins(who)
+        | Page::Plugin(_, who)
+        | Page::Consent(_, who) => who,
         _ => None,
     }
 }
 
 fn back(popup: &Popup, paint: Paint) -> El {
-    let name = name(popup.previous());
+    let name = name(popup, popup.previous());
     let label = text(format!("‹ {name}"))
         .font(type_::LABEL)
         .color(paint.theme.text_secondary)
+        .truncate()
+        .shrink()
         .a11y_hidden();
     // Lines the text up with the content below, not the hover shape.
     target("back", paint, Popup::back)
         .label(format!("Back to {name}"))
+        .max_w(LONGEST_BACK)
         .ml(-space::S2)
         .mr(space::S1)
         .child(label)

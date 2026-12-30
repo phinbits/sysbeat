@@ -74,7 +74,7 @@ pub fn options(json: &Value) -> Result<Vec<Setting>, String> {
 pub fn entries<T>(
     list: &Value,
     (key, most): (&str, usize),
-    entry: fn(&Value) -> Result<T, String>,
+    entry: impl Fn(&Value) -> Result<T, String>,
 ) -> Result<Vec<T>, String> {
     let list = list.as_array().filter(|l| (1..=most).contains(&l.len()));
     let list = list.ok_or_else(|| format!("{key} isn't a list of 1 to {most} entries"))?;

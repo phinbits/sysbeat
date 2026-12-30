@@ -7,8 +7,10 @@ mod catalog;
 mod chart;
 mod chips;
 mod color_row;
+mod consent_page;
 mod controls;
 mod default_style_page;
+mod downloads;
 mod faces;
 mod facts;
 #[cfg(not(target_os = "macos"))]
@@ -22,6 +24,7 @@ mod options_page;
 mod own_rows;
 mod panel;
 mod placement;
+mod plugin_page;
 mod plugins_page;
 mod popup;
 mod profiles;
@@ -52,7 +55,7 @@ use rune::{
     AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, RunOptions, WindowOptions, WindowSpec,
 };
 use sysbeat_core::{Click, GaugeRenderer, ScreenRect};
-use sysbeat_plugins::{check, usage};
+use sysbeat_plugins::{Plugin, check, usage};
 
 use facts::Facts;
 use monitor::{Listener, Monitor};
@@ -109,11 +112,14 @@ fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     } else {
         Prefs::open(APP_ID)
     };
-    let modules = catalog::find(&prefs).modules;
-    let profiles = Profiles::load(prefs, &modules);
+    if let Some(folder) = catalog::plugin_folder(&prefs) {
+        sysbeat_plugins::tidy(&folder);
+    }
+    let found = catalog::find(&prefs);
+    let profiles = Profiles::load(prefs, &found.modules);
     let active = profiles.active(Facts::read(profiles.watch()));
     let monitor = Monitor::new(profiles.settings(active));
-    let popup = popup_app(monitor.clone(), profiles);
+    let popup = popup_app(monitor.clone(), (profiles, found.plugins));
     let mut windows = Vec::new();
     if !headless {
         alerts::register(APP_ID);
@@ -146,7 +152,7 @@ fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     Ok(windows)
 }
 
-fn popup_app(monitor: Monitor, profiles: Profiles) -> App<Popup> {
+fn popup_app(monitor: Monitor, saved: (Profiles, Vec<Plugin>)) -> App<Popup> {
     let size = (popup::WIDTH, 480.0);
     let spec = AppSpec::<Popup> {
         // Rune's default minimum is wider than the popup.
@@ -159,7 +165,7 @@ fn popup_app(monitor: Monitor, profiles: Profiles) -> App<Popup> {
     };
     let app = App::new(spec);
     let handle = app.handle();
-    app.init(move || Popup::new(monitor, profiles, handle))
+    app.init(move || Popup::new(monitor, saved, handle))
         .windowless()
         .fit_content_height()
         // A small popup redrawn every few seconds: the GPU renderer tripled its memory on macOS.

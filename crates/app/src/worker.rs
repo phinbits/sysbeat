@@ -86,6 +86,7 @@ impl Worker {
                 break;
             }
             let next = self.round(Instant::now());
+            self.monitor.answer(answered);
             let timeout = next.map(|at| at.duration_since(Instant::now()));
             self.monitor.wait(answered, timeout);
         }

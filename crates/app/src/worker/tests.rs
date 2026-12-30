@@ -340,3 +340,29 @@ fn the_thread_reads_and_ends() {
     monitor.stop();
     assert_eq!(monitor.lock().run, Run::Stopped);
 }
+
+#[test]
+fn a_module_that_was_taken_away_has_ended() {
+    let (module, counted) = counted!();
+    let settings = Settings::new(&[module]);
+    let monitor = Monitor::new(settings.clone());
+    assert!(monitor.take_away(|m| m == module), "nothing runs yet");
+    monitor.apply(settings);
+    let (sender, read) = channel();
+    let listener = Listener {
+        on_gauges: Box::new(move |gauges, _| {
+            let _ = sender.send(gauges.len());
+            true
+        }),
+        read_facts: Box::new(|_| Facts::default()),
+        on_facts: Box::new(|_| {}),
+        on_view: Box::new(|| {}),
+        on_alert: Box::new(|_, _| {}),
+    };
+    monitor.clone().start(listener).unwrap();
+    read.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(counts(counted)[3], 0);
+    assert!(monitor.take_away(|m| m == module));
+    assert_eq!(counts(counted)[3], 1);
+    monitor.stop();
+}

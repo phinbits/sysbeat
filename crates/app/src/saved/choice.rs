@@ -34,6 +34,11 @@ pub fn key(module: Module, name: &str) -> String {
     format!("{}_{name}", module.key)
 }
 
+/// The name of what turns a module on.
+pub fn enabled_key(module: Module) -> String {
+    key(module, ENABLED)
+}
+
 /// What names a gauge: the module, or one of its bars after a colon.
 pub fn gauge_key(module: Module, slot: usize) -> String {
     match module.bars.get(slot) {
@@ -68,8 +73,9 @@ impl Choice {
         let mut put = |name: &str, value: Value| {
             values.insert(key(module, name), value);
         };
-        // Turning a plugin on allows this one command, and not what the plugin may run later.
-        let allowed = module.command.filter(|_| self.enabled);
+        // Turning a plugin on allows this one command, and for one added by link this version and
+        // these files, and not what the plugin may run later.
+        let allowed = module.allowed().filter(|_| self.enabled);
         put(ENABLED, allowed.map_or(self.enabled.into(), Value::from));
         put(OVERVIEW, self.overview.into());
         put(PANEL, self.panel.into());
@@ -136,8 +142,8 @@ impl Choice {
     pub(super) fn read(&mut self, values: &Values) {
         let module = self.module;
         let on = |name: &str, now: bool| get(values, &key(module, name)).unwrap_or(now);
-        self.enabled = match (module.command, values.get(&key(module, ENABLED))) {
-            (Some(command), Some(allowed)) => allowed.as_str() == Some(command),
+        self.enabled = match (module.allowed(), values.get(&enabled_key(module))) {
+            (Some(now), Some(saved)) => saved.as_str() == Some(now),
             _ => on(ENABLED, self.enabled),
         };
         self.overview = on(OVERVIEW, self.overview);

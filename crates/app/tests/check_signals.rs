@@ -30,7 +30,7 @@ fn a_signal_ends_the_check_and_all_its_command_started() {
         let folder = std::env::temp_dir().join(format!("sysbeat-signal{signal}-{id}"));
         std::fs::create_dir_all(&folder).unwrap();
         let json = r#"{"name": "A", "command": ["sh", "run.sh"]}"#;
-        std::fs::write(folder.join("plugin.json"), json).unwrap();
+        std::fs::write(folder.join("sysbeat.json"), json).unwrap();
         let script = "sleep 1000 & echo $! > new; mv new pid; wait";
         std::fs::write(folder.join("run.sh"), script).unwrap();
 

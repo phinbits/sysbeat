@@ -9,7 +9,6 @@ use sysbeat_core::Module;
 use crate::controls::{
     Choices, ROW, Switch, button, choice_row, link_row, narrow_segments, switch, switch_row,
 };
-use crate::options_page::shown_command;
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
 use crate::settings::{Choice, INTERVALS, Place};
@@ -36,7 +35,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
         .w_full()
         .child(profile_row(popup, paint))
         .child(link_row(
-            ("Default style", default_style_page::summary(&settings)),
+            ("Default style", default_style_page::summary(popup)),
             paint,
             |popup| popup.go(Page::DefaultStyle(popup.who())),
         ))
@@ -66,7 +65,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
     .child(interval_row(intervals, paint))
     .child(login_row(popup, paint))
     .child(link_row(
-        ("Plugins", plugins_page::summary(&settings)),
+        ("Plugins", plugins_page::summary(popup)),
         paint,
         |popup| popup.go(Page::Plugins(popup.who())),
     ))
@@ -186,6 +185,7 @@ pub fn options_button(
         .focusable(true)
         .h(ROW)
         .grow(1.0)
+        .shrink()
         .center_y()
         .gap(space::S1)
         .radius(radius::SM)
@@ -193,7 +193,7 @@ pub fn options_button(
         .press(theme.press)
         .on_press(press)
         .children(icon)
-        .child(text(name).font(BODY).color(theme.text))
+        .child(text(name).font(BODY).color(theme.text).truncate().shrink())
         .child(text("›").font(BODY).color(theme.text_secondary))
 }
 
@@ -205,13 +205,7 @@ pub fn enabled_switch(choice: Choice, paint: Paint) -> El {
         on: choice.enabled,
         enabled: true,
     };
-    switch(enabled, paint, move |popup| {
-        if shown_command(module).is_some() && !choice.enabled {
-            // Its page has the same switch, beside what turning it on lets run.
-            return popup.go(Page::Options(module, popup.who()));
-        }
-        popup.change(|settings| settings.set(module, |c| c.enabled = !c.enabled));
-    })
+    switch(enabled, paint, move |popup| popup.flip(module))
 }
 
 fn login_row(popup: &Popup, paint: Paint) -> El {

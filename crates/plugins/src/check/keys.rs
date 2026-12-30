@@ -1,28 +1,24 @@
 //! Keys that the format doesn't have. The app ignores them without a word, and most are typos.
 
-use std::io::Read;
 use std::path::Path;
 
 use rune_json::Value;
 
 use super::Report;
-use crate::FILE;
-use crate::manifest::SIZE;
+use crate::contents::{self, MODULES, OF_A_MODULE, PROFILES, STYLES};
+use crate::styles;
 use crate::text::shown;
 
-const PLUGIN: [&str; 12] = [
+const STYLE: [&str; 9] = [
+    "id",
     "name",
-    "command",
-    "label",
-    "interval",
-    "percent",
-    "chars",
-    "colors",
-    "bars",
-    "options",
-    "instances",
-    "uses",
-    crate::based_on::KEY,
+    styles::PARTS,
+    styles::LABEL_AT,
+    styles::WIDTH,
+    styles::BOX,
+    styles::CORNERS,
+    styles::LIMITS,
+    styles::COLORS,
 ];
 const BAR: [&str; 5] = ["id", "name", "label", "on", "text"];
 const OPTION: [&str; 4] = ["id", "name", "default", "choices"];
@@ -31,26 +27,37 @@ const INSTANCE: [&str; 4] = ["id", "name", "label", "args"];
 /// Of a line of output.
 pub const OUTPUT: [&str; 5] = ["value", "percent", "detail", "lines", "bars"];
 
-/// Of the `plugin.json` in `folder`. One that can't be read is a problem said elsewhere.
+/// Of the `sysbeat.json` in `folder`. One that can't be read is a problem said elsewhere.
 pub(super) fn warn(folder: &Path, report: &mut Report) {
-    let mut text = String::new();
-    let file = std::fs::File::open(folder.join(FILE));
-    if file
-        .and_then(|f| f.take(SIZE).read_to_string(&mut text))
-        .is_err()
-    {
-        return;
-    }
-    let Ok(json) = rune_json::parse_owned(&text) else {
+    let text = contents::text(folder);
+    let Ok(json) = text.and_then(|text| contents::object(&text)) else {
         return;
     };
-    unknown(&json, &PLUGIN, ("", report));
+    if json.get(PROFILES).is_some() {
+        report.warn("profiles in a plugin aren't supported yet, so they are ignored");
+    }
+    if !contents::is_list(&json) {
+        return module(&json, ("", &["name", PROFILES]), report);
+    }
+    // One of a module is a problem said elsewhere.
+    let known = ["name", MODULES, STYLES, PROFILES];
+    unknown(&json, &[&known[..], &OF_A_MODULE].concat(), ("", report));
+    for entry in entries(&json, MODULES) {
+        module(entry, (" in modules", &["id", "name"]), report);
+    }
+    for entry in entries(&json, STYLES) {
+        unknown(entry, &STYLE, (" in styles", report));
+    }
+}
+
+fn module(json: &Value, (place, more): (&str, &[&str]), report: &mut Report) {
+    unknown(json, &[more, &OF_A_MODULE].concat(), (place, report));
     for (key, known) in [
         ("bars", &BAR[..]),
         ("options", &OPTION[..]),
         ("instances", &INSTANCE[..]),
     ] {
-        for entry in entries(&json, key) {
+        for entry in entries(json, key) {
             unknown(entry, known, (&format!(" in {key}"), report));
             for choice in entries(entry, "choices") {
                 unknown(choice, &CHOICE, (" in choices", report));

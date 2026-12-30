@@ -1,4 +1,4 @@
-//! `"colors"` in `plugin.json`, which the settings file spells the same way.
+//! `"colors"` in `sysbeat.json`, which the settings file spells the same way.
 
 use rune_json::Value;
 use sysbeat_core::{Color, Coloring, Levels};

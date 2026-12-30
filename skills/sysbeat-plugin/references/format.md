@@ -1,12 +1,19 @@
 # The plugin format
 
-A plugin is a folder with a `plugin.json`. Sysbeat looks for them here, and "Open folder" under
-Settings, then Plugins, leads there:
+A plugin is a folder with a `sysbeat.json`. It adds modules, shares styles, or both. Sysbeat looks for
+plugins here, and "Open folder" under Settings, then Plugins, leads there:
 
 - macOS: `~/Library/Application Support/Sysbeat/plugins`
 - Windows: `%APPDATA%\Sysbeat\plugins`
 
-The folder is named with letters, digits, - and _. `plugin.json` is at most 64 KiB.
+The folder is named with up to 32 letters, digits, - and _. `sysbeat.json` is at most 64 KiB. The file was
+called `plugin.json` before: rename an old one, as Sysbeat no longer reads it.
+
+The file has one of two shapes:
+
+- **One module:** the keys below stand at the top.
+- **Lists:** a name for the whole plugin, and `modules`, `styles` or both. See
+  [Several modules and styles](#several-modules-and-styles).
 
 ## Keys
 
@@ -58,15 +65,58 @@ No new run starts while nothing needs the module, and one that is due then start
 does. For `sysbeat usage` commands the interval holds across folders, so for a plugin of your own
 that runs one too.
 
-**A plugin runs with all your rights**, so only turn on those you trust. It stays off until you do, and its page
-shows the command first. The built-in ones show none, as they run Sysbeat itself. If the command in
-`plugin.json` changes later, the plugin is off again. Sysbeat can't notice changes inside the script that
-the command runs.
+**A plugin runs with all your rights**, so only turn on those you trust. Each module stays off until you
+turn it on. The first time, a page shows where the plugin is from and the whole command, and only "Turn
+on" there does it. The built-in ones ask nothing, as they run Sysbeat itself.
+
+- If the command changes later, the module is off and asks again.
+- For a plugin that you put into the folder yourself, Sysbeat doesn't notice changes inside the script
+  that the command runs.
+- For one added by its GitHub link, it does: see [Sharing a plugin](#sharing-a-plugin).
 
 When a command ends, everything it started is stopped too. A command that still runs 30 seconds after
 nothing needs its module is stopped in the same way.
 
 Names, labels and texts are shown without control and invisible characters.
+
+### Several modules and styles
+
+A plugin with lists can have up to 8 modules and up to 8 styles, and needs at least one of either:
+
+```json
+{
+  "name": "OpenRouter",
+  "modules": [
+    { "id": "credit", "name": "Credit", "command": ["./usage.sh", "credit"] },
+    { "id": "keys", "name": "Keys", "command": ["./usage.sh", "keys"], "interval": 300 }
+  ],
+  "styles": [
+    { "id": "neon", "name": "Neon", "parts": ["value", "bar"], "bar_width": "wide", "colors": "teal" }
+  ]
+}
+```
+
+- The top `name` is required, up to 24 characters. The keys of a module don't go there.
+- A module has an `id` (up to 32 letters, digits, - and _) and any of the [keys](#keys) above, `based_on`
+  too, but not `instances`. It is turned on by itself and has its own page.
+- **Keep every `id` the same between versions.** The user's settings are saved by it. Changing from one
+  shape to the other loses the settings of the modules too.
+- `profiles` is kept for later. Sysbeat ignores it, and `check` says that it isn't supported yet.
+
+A style is a look for the default style. It runs nothing, so nothing has to be turned on: it stands
+under "Default style" after the app's own looks. Picking it copies its values into the user's settings,
+where they stay when the plugin changes or goes. It sets only the keys it has, and needs at least one
+besides its `id` and its `name` of up to 12 characters:
+
+| Key | Values |
+| --- | --- |
+| `parts` | A list of those that show, from left to right: `label`, `value`, `bar`, `pie`, `chart`. At least one besides the label. |
+| `label_position` | `above` or `beside` |
+| `colors` | As under [Colors](#colors) |
+| `bar_width` | `thin`, `medium` or `wide` |
+| `bar_corners` | `square` or `rounded` |
+| `bar_box` | `none`, `each` or `shared` |
+| `limits` | `joined` or `apart` |
 
 ### Colors
 
@@ -91,12 +141,12 @@ that it does have replaces the bundled one as a whole: to change one bar, write 
 
 - In a folder of the same name, such as `claude`, it takes the bundled one's place. "Customize" on
   that module's page makes such a file, with `based_on` alone. In any other folder it is one more plugin.
-- It is your own plugin: its page shows the command, and it is off until you turn that command on. In
+- It is your own plugin: it is off until you allow its command. In
   the bundled one's place with the same command, a module that was on stays on.
 - `label` and the bars' `id`s come from the bundled one too. A new `command` may report its `bars`,
   or set `bars` to its own.
 
-The bundled `plugin.json` files are in
+The bundled `sysbeat.json` files are in
 [Sysbeat's repository](https://github.com/dandehoon/sysbeat/tree/main/plugins). Their commands are
 `sysbeat usage claude`, and the same with `agy`, `codex` or `opencode-go`.
 
@@ -196,7 +246,9 @@ Both `bars` and `options` are the same for all `instances`, and each instance ha
 ### Using other modules
 
 With `uses`, a command gets what other modules say. A key is `cpu`, `gpu`, `memory`, `network`,
-`disk`, `battery`, or `plugin.<folder>`, as in `plugin.claude`, with `.<id>` added for an instance.
+`disk`, `battery`, or `plugin.<folder>`, as in `plugin.claude`, with `.<id>` added for an instance or an
+entry of `modules`. The folder of a plugin added by link is named after its owner and repo, as in
+`plugin.alice-openrouter.credit`.
 
 Sysbeat writes one line of JSON on the command's standard input, with every key of `uses`:
 
@@ -261,11 +313,37 @@ codexbar usage --provider codex --format json |
   jq -c '.[0].usage.primary | {percent: .usedPercent, detail: .resetDescription}'
 ```
 
+## Sharing a plugin
+
+Put the plugin into a public GitHub repo, with `sysbeat.json` at the top or in a folder. Others press
+"Add" under Settings, then Plugins, and give one of these links:
+
+- `github.com/owner/repo` for a whole repo. One link brings all its modules and styles.
+- `github.com/owner/repo/tree/main/folder` for one folder of a repo, which is then the whole plugin.
+  Instead of `main` it can be any branch, tag or commit without a slash in its name.
+
+Adding only downloads the files. It runs nothing, and all modules are off.
+
+- **Versions:** without a branch or tag in the link, it gets the newest release, or the latest commit
+  of the default branch if there is no release. A link with a branch follows that branch, and one with a
+  tag stays there. "Update" on the plugin's page looks for a newer one, only when it is pressed.
+- **After an update** all its modules are off and ask again.
+- **Changed files:** Sysbeat remembers each downloaded file and compares it when it starts, when the
+  Plugins page opens and before a module is turned on. If one was changed or is missing, all modules of
+  the plugin are off and ask again. So a script must not write into a file of the repo. Other files that
+  it makes, such as a cache, are left alone, also by an update.
+- **What this doesn't show:** a script can load more code from the internet at each run.
+- **Limits:** 200 files, 5 MB for one and 10 MB in all, only of the plugin's folder for a link to a
+  folder. No links to other files (symlinks) and no submodules. File names must work on macOS and
+  Windows.
+- Scripts keep the permission to run that they have in git: `git update-index --chmod=+x usage.sh`
+  sets it on Windows.
+
 ## Checking a plugin
 
-`sysbeat check <folder>` reads the folder's `plugin.json` as the app does, runs each module's command
-once with the options at their defaults, and says what the app would make of its first line. It also
-warns about keys that the format doesn't have. It reads and changes no settings.
+`sysbeat check <folder>` reads the folder's `sysbeat.json` as the app does, runs each module's command
+once with the options at their defaults, and says what the app would make of its first line. For a style
+it says what it sets. It also warns about keys that the format doesn't have. It reads and changes no settings.
 
 On macOS the program is `/Applications/Sysbeat.app/Contents/MacOS/sysbeat`:
 

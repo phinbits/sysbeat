@@ -23,7 +23,7 @@ while the screen is locked or the displays are off.
 - **Alerts:** get a notification when a level passes one or more limits you pick.
 - **Profiles:** use other settings on battery, with an external display, or whenever you like.
 - **AI usage:** how much of your Claude, Codex, Antigravity or OpenCode Go limits is used.
-- **Plugins:** add your own modules with any script.
+- **Plugins:** add your own modules with any script, or somebody else's by a GitHub link.
 
 ## AI usage
 
@@ -62,7 +62,7 @@ which Sysbeat doesn't read: put the key in a file of its own and name that file,
 ### Multiple accounts
 
 "Customize" on the module's own settings page (Settings, then Plugins, then its name) makes a
-`plugin.json` of your own in your plugins folder, and opens that folder. All it says is which built-in
+`sysbeat.json` of your own in your plugins folder, and opens that folder. All it says is which built-in
 plugin it is [based on](skills/sysbeat-plugin/references/format.md#based-on-a-bundled-plugin), so it
 keeps getting that one's changes. It takes its place. Add an entry to `instances` for each account,
 with what tells it apart in `args`:
@@ -103,6 +103,9 @@ variable, or the path of a file that holds the key or is an `auth.json`. Never p
   | Compact | Beside | Label, bar | Each |
   | Bars | None | Bar | Shared |
   | Pies | Beside | Label, pie | Each |
+
+  Styles that your [plugins](#plugins) share stand after them. Picking one copies its values into your
+  settings, so it stays when the plugin goes.
 
 - **Parts:** switch Label, Value, Bar, Pie and Chart on or off, and drag them into the order you like.
   With the label above, it and the value stay together and move as one.
@@ -183,6 +186,10 @@ gauge in sight they ask in the background.
   and Google. Those programs may make other requests of their own.
 - For OpenCode Go, the system's `curl` sends your key to `opencode.ai`.
 
+GitHub is asked only when you press "Add" or "Update" for a [plugin](#from-github), through the system's
+`curl` and without any login. Sysbeat never looks for updates by itself. Plugins that you turned on make
+whatever requests they like.
+
 ## Building
 
 You need [Rust](https://rustup.rs) 1.101 or later. There are no ready-made downloads yet.
@@ -203,14 +210,39 @@ The macOS app isn't signed with a developer certificate, so other Macs will refu
 
 ## Plugins
 
-A plugin adds a module of your own: a folder with a `plugin.json` that names a command, which prints
-what to show. "Plugins" in the settings lists all of them, the AI usage ones too, and the settings page
-itself lists only those that are on. "Open folder" on that page leads to where a plugin goes:
+A plugin adds modules, styles for the [default style](#default-style), or both. It is a folder with a
+`sysbeat.json` that names a command, which prints what to show. "Plugins" in the settings lists all of
+them, the AI usage ones too, and the settings page itself lists only the modules that are on.
+
+**A plugin runs with all your rights**, so only turn on those you trust. Every module that doesn't come
+with Sysbeat is off at first. When you turn it on, a page shows where it is from and the whole command
+it runs, and only "Turn on" there starts it. If the command changes, it is off and asks again. Styles
+run nothing.
+
+### From GitHub
+
+"Add" on the Plugins page takes a link to a public repo, such as `github.com/owner/repo`, or to a folder
+in one. It only downloads the plugin. One link brings all its modules, which are off.
+
+The plugin's page shows its version, and "View code" opens exactly that version on GitHub. "Update" gets
+the newest release, or the latest commit if there are none. "Remove" deletes the plugin with its folder.
+
+- **What is checked:** Sysbeat remembers the version and a hash (SHA-256) of every downloaded file. After an
+  update, or when a file was changed or is missing, all the plugin's modules are off and ask again.
+  It looks at the files when it starts, when the Plugins page opens and before you turn a module on.
+- **What isn't:** nobody has reviewed the code. A script can also load more code from the internet each
+  time it runs, and no hash shows that.
+
+[Sharing a plugin](skills/sysbeat-plugin/references/format.md#sharing-a-plugin) says what a repo needs.
+
+### Your own
+
+"Open folder" on the Plugins page leads to where a plugin goes:
 
 - macOS: `~/Library/Application Support/Sysbeat/plugins`
 - Windows: `%APPDATA%\Sysbeat\plugins`
 
-The smallest one is a `plugin.json` like this, with a `weather.sh` beside it that is executable:
+The smallest one is a `sysbeat.json` like this, with a `weather.sh` beside it that is executable:
 
 ```json
 { "name": "Weather", "label": "WX", "command": ["./weather.sh"], "interval": 60 }
@@ -221,8 +253,8 @@ The smallest one is a `plugin.json` like this, with a `weather.sh` beside it tha
 echo '{"value": "21°"}'
 ```
 
-**A plugin runs with all your rights**, so only turn on those you trust. It stays off until you do, and
-its page shows the command first.
+Sysbeat doesn't notice changes inside a script that you put there yourself. A plugin from before has a
+`plugin.json`, which has to be renamed to `sysbeat.json`.
 
 [The plugin format](skills/sysbeat-plugin/references/format.md) has all keys, what a command prints,
 and `sysbeat check`, which tries a plugin without the app.

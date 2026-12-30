@@ -51,7 +51,13 @@ const CHIPS: f32 = CONTENT_WIDTH - 44.0;
 
 /// About what a chip or a segment with this text takes.
 pub fn chip_width(label: &str) -> f32 {
-    (label.chars().count() as f32 * 6.0 + 10.0).max(CHIP)
+    let width = |c: char| match c {
+        'M' | 'W' | 'm' | 'w' => 11.0,
+        'A'..='Z' => 8.0,
+        c if !c.is_ascii() => 11.0,
+        _ => 6.0,
+    };
+    (label.chars().map(width).sum::<f32>() + 10.0).max(CHIP)
 }
 
 /// Chips that may need several rows, of which the first says what they are.

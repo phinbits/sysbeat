@@ -1,6 +1,6 @@
 //! Colors for gauges. Without one, a gauge is drawn in the ink of the bar it is on.
 
-/// The named colors. The keys name them in the settings file and in `plugin.json`, so they must
+/// The named colors. The keys name them in the settings file and in `sysbeat.json`, so they must
 /// not change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Swatch {

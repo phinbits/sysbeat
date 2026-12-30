@@ -2,21 +2,28 @@
 
 use std::time::Duration;
 
+use rune::TextEdit;
 use sysbeat_core::{
     Alert, BarInfo, Color, Coloring, Info, LabelAt, Levels, Line, Module, OptionInfo, Order, Part,
     Preset, Reading, Swatch,
 };
 
+use crate::downloads::Job;
 use crate::faces::Target;
 use crate::monitor::Data;
 use crate::popup::{Page, Popup};
 use crate::profiles::When;
+use crate::profiles_page::Ending;
 use crate::settings::Settings;
 use crate::typed::Field;
 
+mod shared;
+
+use shared::{LINKED, LONG, LONGEST, OWN_LOOKS, ROUTER, add_shared};
+
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 49] = [
+pub const ALL: [Scene; 65] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -250,6 +257,103 @@ pub const ALL: [Scene; 49] = [
         add_usage(popup);
         popup.show(Page::Options(USAGE, None));
         popup.type_into(Field::Every(USAGE), None);
+    }),
+    ("consent", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(ROUTER, None));
+    }),
+    ("consent-changed", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.plugins[0].changed = true;
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(ROUTER, None));
+    }),
+    ("consent-by-hand", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(PLUGIN, None));
+    }),
+    // The longest command, link and names, for a profile.
+    ("consent-longest", |popup| {
+        add_shared(popup, &[&LONGEST]);
+        add_profiles(popup);
+        popup.show(Page::Plugin(LONGEST.folder, Some(1)));
+        popup.go(Page::Consent(LONG, Some(1)));
+    }),
+    ("plugin", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Plugin(LINKED.folder, None));
+    }),
+    ("plugin-longest", |popup| {
+        add_shared(popup, &[&LONGEST]);
+        add_profiles(popup);
+        popup.plugins[0].changed = true;
+        popup.show(Page::Plugins(Some(1)));
+        popup.go(Page::Plugin(LONGEST.folder, Some(1)));
+    }),
+    ("plugin-by-hand", |popup| {
+        add_shared(popup, &[&OWN_LOOKS]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Plugin(OWN_LOOKS.folder, None));
+    }),
+    ("plugin-updating", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        popup.job = Some(Job::Update(LINKED.folder));
+    }),
+    ("plugin-remove", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        popup.confirming = Some(Ending::Remove);
+    }),
+    ("plugin-note", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        let note = "Updated to v1.3 (bbbbbbb). It is off until you turn it on again.";
+        popup.note = Some((Some(LINKED.folder), note.into()));
+    }),
+    ("plugins-shared", |popup| {
+        add_plugin(popup);
+        add_shared(popup, &[&LINKED, &LONGEST, &OWN_LOOKS]);
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+            settings.set(USAGE, |c| c.enabled = true);
+            settings.set(ROUTER, |c| c.enabled = true);
+        });
+        popup.show(Page::Settings(None));
+        popup.go(Page::Plugins(None));
+    }),
+    ("plugins-link", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+    }),
+    ("plugins-adding", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+        popup.job = Some(Job::Add);
+    }),
+    ("plugins-link-note", |popup| {
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+        popup.link = TextEdit::new("https://github.com/alice/all-of-my-plugins/tree/main/weather");
+        let note = "GitHub has no public repo there with a branch or tag main";
+        popup.note = Some((None, note.into()));
+    }),
+    ("default-style-shared", |popup| {
+        add_shared(popup, &[&LINKED, &LONGEST]);
+        popup.show(Page::DefaultStyle(None));
+        let neon = popup.plugins[0].styles[0].values;
+        popup.restyle(Target::Default, |style| neon.apply(style));
+    }),
+    // One that has only styles.
+    ("plugin-looks", |popup| {
+        add_shared(popup, &[&OWN_LOOKS]);
+        popup.plugins[0].added = LINKED.plugin().added;
+        popup.show(Page::Plugin(OWN_LOOKS.folder, None));
     }),
 ];
 

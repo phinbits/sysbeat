@@ -10,10 +10,14 @@ use crate::{default_style_page, popup_app, scenes};
 fn runtime(scene: &str) -> Runtime<Popup> {
     let monitor = Monitor::new(Settings::new(&Module::BUILT_IN));
     let profiles = || Profiles::load(Prefs::memory(), &Module::BUILT_IN);
-    let handle = popup_app(monitor.clone(), profiles()).handle();
-    let mut popup = Popup::new(monitor, profiles(), handle);
+    let handle = popup_app(monitor.clone(), (profiles(), Vec::new())).handle();
+    let mut popup = Popup::new(monitor, (profiles(), Vec::new()), handle);
     let scene = scenes::ALL.iter().find(|(name, _)| *name == scene);
     scene.unwrap().1(&mut popup);
+    shown(popup)
+}
+
+fn shown(popup: Popup) -> Runtime<Popup> {
     let env = Env {
         system_dark: true,
         scale: 2.0,
@@ -48,13 +52,14 @@ fn enabled(runtime: &Runtime<Popup>) -> Vec<Module> {
     modules.filter(|c| c.enabled).map(|c| c.module).collect()
 }
 
+mod plugins;
 mod typing;
 
 #[test]
 fn the_window_is_placed_by_the_height_it_will_have() {
     for (scene, _) in scenes::ALL {
         // Its note comes after the window opened.
-        if scene == "settings-unsaved" {
+        if scene == "settings-unsaved" || scene.ends_with("-note") {
             continue;
         }
         let runtime = runtime(scene);
@@ -178,9 +183,9 @@ fn a_look_changes_the_default_and_names_itself_on_the_settings_page() {
     assert_eq!(parts(&runtime, Module::CPU), only_bar);
     let network = [false, true, false, false, false];
     assert_eq!(parts(&runtime, Module::NETWORK), network);
-    assert_eq!(default_style_page::summary(&saved(&runtime)), "Bars");
+    assert_eq!(default_style_page::summary(&runtime.state), "Bars");
     press(&mut runtime, "part-chart");
-    assert_eq!(default_style_page::summary(&saved(&runtime)), "Custom");
+    assert_eq!(default_style_page::summary(&runtime.state), "Custom");
     press(&mut runtime, "Standard");
     let usual = [true, true, true, false, false];
     assert_eq!(parts(&runtime, Module::CPU), usual);
@@ -315,19 +320,24 @@ fn a_title_is_centered_until_it_would_cover_the_way_back() {
 }
 
 #[test]
-fn a_plugin_shows_its_command_before_it_is_turned_on() {
+fn a_plugin_is_only_turned_on_below_its_whole_command() {
     let mut runtime = runtime("settings");
     let choice = |runtime: &Runtime<Popup>| *runtime.state.settings.modules.last().unwrap();
     let plugin = choice(&runtime).module;
     assert!(runtime.find("enable-plugin.weather").is_none(), "it is off");
     press(&mut runtime, "Plugins");
     press(&mut runtime, "enable-plugin.weather");
-    assert_eq!(runtime.state.page, Page::Options(plugin, None));
-    assert!(!choice(&runtime).enabled);
-    press(&mut runtime, "Enabled");
-    assert!(choice(&runtime).enabled);
-    press(&mut runtime, "back");
+    assert_eq!(runtime.state.page, Page::Consent(plugin, None));
+    press(&mut runtime, "Cancel");
     assert_eq!(runtime.state.page, Page::Plugins(None));
+    press(&mut runtime, "plugin.weather");
+    press(&mut runtime, "Enabled");
+    assert_eq!(runtime.state.page, Page::Consent(plugin, None));
+    assert!(!choice(&runtime).enabled);
+    press(&mut runtime, "Turn on");
+    assert!(choice(&runtime).enabled);
+    assert_eq!(runtime.state.page, Page::Options(plugin, None));
+    press(&mut runtime, "back");
     press(&mut runtime, "back");
     press(&mut runtime, "enable-plugin.weather");
     assert!(!choice(&runtime).enabled, "off at once");
@@ -443,19 +453,26 @@ fn a_plugin_s_options_change() {
 }
 
 #[test]
-fn a_plugin_s_command_stands_directly_below_its_switch() {
-    for scene in ["options-most", "options-plugin"] {
+fn the_whole_command_stands_above_the_button() {
+    for scene in [
+        "consent",
+        "consent-longest",
+        "consent-by-hand",
+        "consent-changed",
+    ] {
         let runtime = runtime(scene);
-        let [switch, command] = ["Enabled", "command"].map(|key| runtime.presented(key).unwrap().0);
-        assert_eq!(command[1], switch[1] + switch[3], "{scene}");
+        let [command, button] = ["command", "Turn on"].map(|key| runtime.presented(key).unwrap().0);
+        assert!(command[1] + command[3] <= button[1], "{scene}");
+        let Page::Consent(module, _) = runtime.state.page else {
+            panic!("{scene}");
+        };
+        let texts = runtime
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.accessible_name);
+        let shown: String = texts.collect::<Vec<_>>().concat();
+        assert!(shown.contains(module.command.unwrap()), "{scene}: {shown}");
     }
-}
-
-#[test]
-fn a_bundled_plugin_shows_no_command() {
-    let runtime = runtime("options-usage");
-    assert!(runtime.presented("Enabled").is_some());
-    assert!(runtime.presented("command").is_none());
 }
 
 #[test]

@@ -3,13 +3,14 @@ name: sysbeat-plugin
 description: >
   Use this skill to show something of the user's own in Sysbeat, the menu bar and taskbar system
   monitor, or to change one of its plugins: a new gauge from a script or API (credit, quota, build
-  state), a second Claude or Codex account, another label or color. Activate for "show X in my menu
-  bar".
+  state), a second Claude or Codex account, another label or color, a look for all gauges, a plugin to
+  share on GitHub. Activate for "show X in my menu bar" or "make me a look for Sysbeat".
 ---
 
 # Sysbeat plugins
 
-A plugin is a folder with a `plugin.json` that names a command, which prints one line of JSON. Read
+A plugin is a folder with a `sysbeat.json`. It names a command, which prints one line of JSON, or lists
+several modules with a command each, and styles, which are looks for all gauges and run nothing. Read
 [references/format.md](references/format.md) before you write or change one.
 
 ## First: does a setting already do it?
@@ -20,6 +21,7 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
 | --- | --- |
 | Another label, such as "CC" for "CLD" | The module's page, "Label" (up to 6 characters, while a file's `label` has up to 4). With several limits, on each limit's page |
 | Another color, or what the gauge consists of | The module's or limit's "Style" |
+| Another look for all gauges | "Default style". For a look with a name, to keep or share, write a style, see step 3 |
 | An alert | "Alert at" on the module's or limit's page |
 | Checking less or more often | "Check every" on a plugin's page |
 | Which limits show, and their order | The switches on the module's page, and drag to order |
@@ -28,7 +30,7 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
 
 - **Never turn a plugin on for the user**, and never write to Sysbeat's settings file (`prefs.json`).
   The user reads the command and turns it on.
-- **Never put a key or token** into `plugin.json`, a script, a command line or any output. The script
+- **Never put a key or token** into `sysbeat.json`, a script, a command line or any output. The script
   reads it from where it already is. Ask the user where that is: an environment variable, the system's
   keychain, or a tool's own file. Pass it on through standard input, not as an argument, which other
   programs can see:
@@ -57,17 +59,19 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
    ```
 
    On Windows it is `sysbeat.exe`, wherever the user keeps it: ask. Then make sure that it has `check`,
-   because an older version starts the app instead:
+   because an older version starts the app instead, and that it is new enough to read `sysbeat.json`:
 
    ```sh
-   grep -aq "variables that this check had" /Applications/Sysbeat.app/Contents/MacOS/sysbeat && echo "has check"
+   grep -aq "supported yet, so they are ignored" /Applications/Sysbeat.app/Contents/MacOS/sysbeat && echo "has check"
    ```
 
-   In PowerShell: `Select-String -Quiet "variables that this check had" <sysbeat.exe>`. Without
-   `check`, ask the user to update Sysbeat.
+   In PowerShell: `Select-String -Quiet "supported yet, so they are ignored" <sysbeat.exe>`. Without
+   that text, ask the user to update Sysbeat.
 2. **Find the plugins folder**: `~/Library/Application Support/Sysbeat/plugins` on macOS,
    `%APPDATA%\Sysbeat\plugins` on Windows. See what is there, and change an existing plugin instead of
-   overwriting it.
+   overwriting it. If one has a `plugin.json`, the old name of the file, rename it to `sysbeat.json`. Don't
+   change a plugin that was added by link: that turns it off, and an update may undo it. Copy it to a
+   folder of its own first.
 3. **Pick the kind.**
    - To change a bundled module (`claude`, `agy`, `codex`, `opencode-go`), such as to add an account,
      use `based_on` in a folder of that name, with only the keys that differ. Never copy the bundled
@@ -76,7 +80,11 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
      [Another account](references/format.md#another-account). Each instance is a new module with a page
      and a switch of its own, off until the user turns it on, and settings of the module without
      instances don't carry over. Say both.
-   - For anything else, make a new folder with a `plugin.json` and its script.
+   - For a look, make a new folder with a `sysbeat.json` that has a `name` and `styles`, as under
+     [Several modules and styles](references/format.md#several-modules-and-styles). It needs no script.
+   - For several modules that belong together, use `modules` in one file, each with an `id` that never
+     changes. Changing a plugin from one module to `modules` loses that module's settings: say so.
+   - For anything else, make a new folder with a `sysbeat.json` and its script.
 4. **Write it.** A script named in `command` as `./name.sh` needs `chmod +x`. It starts in the plugin's
    folder. If it needs a tool such as `jq`, see that it is installed. When it fails, it can print
    `{"detail": "why"}`, which the app shows.
@@ -97,6 +105,8 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
    `check` uses the default of each option. Run the script yourself with `SYSBEAT_OPTION_<ID>` set for the
    other choices.
 7. **Hand over.** Tell the user what the command does and what it reads and contacts, and to open
-   Settings, then Plugins, then its name, look at the command and turn it on. If you changed the command
+   Settings, then Plugins, and turn it on: a page shows the command, and "Turn on" there allows it. With
+   `modules`, each is turned on by itself, on the page behind the plugin's name. A style is picked under
+   Settings, then Default style, and needs no turning on. If you changed the command
    of a plugin that was on, it is off again. If you changed only the script, say so: Sysbeat doesn't
-   notice that.
+   notice that. To share it, see [Sharing a plugin](references/format.md#sharing-a-plugin).

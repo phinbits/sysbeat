@@ -6,6 +6,7 @@ use rune_json::Value;
 use sysbeat_core::{DASH, Info, Line, Module, Reading};
 
 use super::{LINE, Report, keys};
+use crate::added::Records;
 use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::text::shown;
@@ -90,11 +91,15 @@ fn panel(line: &Line) -> String {
     }
 }
 
+fn neighbours(folder: &Path) -> Vec<Module> {
+    find(folder, &Records::new()).modules
+}
+
 /// A line of input with a level for every module of `keys`, and for every limit of those that are
 /// plugins, bundled ones or neighbours of the one in `folder`.
 pub(super) fn made_up(folder: &Path, keys: &[String]) -> String {
     const PLAIN: Module = Module::new(&Info::PERCENT);
-    let mut known = folder.parent().map(find).unwrap_or_default().modules;
+    let mut known = folder.parent().map(neighbours).unwrap_or_default();
     let bundled = bundled::names()
         .filter_map(bundled::json)
         .zip(bundled::names());

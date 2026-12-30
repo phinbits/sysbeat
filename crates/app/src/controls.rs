@@ -40,10 +40,21 @@ pub fn link_row(
 ) -> El {
     let theme = paint.theme;
     let quiet = |s: String| text(s).font(BODY).color(theme.text_secondary);
+    linked_row(label, format!("{label}: {value}"), paint)
+        .on_press(press)
+        .child(text(label).font(BODY).color(theme.text))
+        .child(spacer())
+        .child(quiet(value).truncate().shrink())
+        .child(quiet("›".to_owned()))
+}
+
+/// A row that is a button, still without what it shows.
+pub fn linked_row(key: &str, said: String, paint: Paint) -> El {
+    let theme = paint.theme;
     row()
-        .key(label)
+        .key(key)
         .role("button")
-        .label(format!("{label}: {value}"))
+        .label(said)
         .focusable(true)
         .w_full()
         .h(ROW)
@@ -52,11 +63,6 @@ pub fn link_row(
         .radius(radius::SM)
         .hover(theme.hover)
         .press(theme.press)
-        .on_press(press)
-        .child(text(label).font(BODY).color(theme.text))
-        .child(spacer())
-        .child(quiet(value).truncate().shrink())
-        .child(quiet("›".to_owned()))
 }
 
 /// One of several values that need a row each.

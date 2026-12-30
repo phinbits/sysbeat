@@ -113,7 +113,7 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
         ending_row(
             ("Reset to Normal", "Reset? Press again"),
             popup.confirming == Some(Ending::Reset),
-            (paint, move |popup| popup.end(id, Ending::Reset)),
+            (paint, move |popup: &mut Popup| popup.reset_profile(id)),
         )
     });
     page.child(name_row(popup, who, paint))
@@ -124,7 +124,7 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
         .child(ending_row(
             ("Delete profile", "Delete? Press again"),
             popup.confirming == Some(Ending::Delete),
-            (paint, move |popup| popup.end(id, Ending::Delete)),
+            (paint, move |popup: &mut Popup| popup.delete_profile(id)),
         ))
         .children(notes([&popup.save_error], paint))
 }
@@ -134,6 +134,8 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
 pub enum Ending {
     Reset,
     Delete,
+    /// Of a plugin.
+    Remove,
 }
 
 fn ending_row(

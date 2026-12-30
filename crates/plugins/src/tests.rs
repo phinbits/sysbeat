@@ -3,10 +3,14 @@ use std::time::Duration;
 
 use sysbeat_core::{Color, Coloring, Graph, Line, Module, Reading, Swatch};
 
-use super::{FILE, find};
+use super::{FILE, Found, Records};
 use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::uses::{drop_loops, line};
+
+fn find(folder: &std::path::Path) -> Found {
+    super::find(folder, &Records::new())
+}
 
 fn all(json: &str) -> Result<Vec<Manifest>, String> {
     Manifest::parse(&PathBuf::from("/plugins/weather"), json)
@@ -245,6 +249,7 @@ fn an_output_is_checked_and_cut() {
 mod declared;
 #[cfg(unix)]
 mod feeding;
+mod lists;
 #[cfg(unix)]
 mod options;
 

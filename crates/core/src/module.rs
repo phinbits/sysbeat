@@ -26,6 +26,11 @@ impl Module {
         reading.levels[0].filter(|_| self.unit == Unit::Percent)
     }
 
+    /// What the user allows by turning it on. `None` for what comes with the app and is no plugin.
+    pub fn allowed(self) -> Option<&'static str> {
+        self.approval.or(self.command)
+    }
+
     /// Whether it matters when it falls, not when it rises.
     pub fn falls(self) -> bool {
         self.alert.as_ref().is_some_and(|alert| alert.below)
@@ -120,6 +125,8 @@ pub struct Info {
     pub uses: &'static [&'static str],
     /// What an outside plugin runs.
     pub command: Option<&'static str>,
+    /// What is saved once the user allowed it, where that is more than `command`.
+    pub approval: Option<&'static str>,
     /// The name of a plugin that comes with the app, which the user can base an own one on.
     pub customize: Option<&'static str>,
     pub start: &'static (dyn Fn() -> io::Result<Box<dyn Meter>> + Sync),
@@ -150,6 +157,7 @@ impl Info {
         enabled: true,
         uses: &[],
         command: None,
+        approval: None,
         customize: None,
         start: &|| Err(io::ErrorKind::Unsupported.into()),
     };

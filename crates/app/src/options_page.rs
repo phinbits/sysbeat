@@ -1,7 +1,7 @@
 //! The popup's page of one module's options. Every change applies and saves at once.
 
 use rune::tok::space;
-use rune::{El, TextStyle, col, row, spacer, text};
+use rune::{El, col, row, spacer, text};
 use sysbeat_core::{Module, Part, Place};
 
 use crate::alert_row::alert_row;
@@ -15,7 +15,6 @@ use crate::{limit_page, own_rows};
 /// A switch of every module: its label, whether it is on, and how to change it.
 type Common = (&'static str, fn(&Choice) -> bool, fn(&mut Choice));
 
-const ENABLED: Common = ("Enabled", |c| c.enabled, |c| c.enabled = !c.enabled);
 const GAUGE: Common = (
     "Show gauge",
     |c| c.faces[0].gauge,
@@ -26,17 +25,14 @@ const OVERVIEW: Common = (
     |c| c.overview,
     |c| c.overview = !c.overview,
 );
-const COMMAND_LINE: f32 = 16.0;
 const PANEL: Common = ("Open its own panel", |c| c.panel, |c| c.panel = !c.panel);
 
 pub fn height(module: Module) -> f32 {
     let optional = [
         module.toggles.iter().any(|t| t.place == Place::Panel),
         module.every.is_some(),
-        shown_command(module).is_some(),
         module.customize.is_some(),
     ];
-    let command = shown_command(module).map_or(0, |command| lines(command).count());
     // Enabled, overview, panel and read.
     let rows = 4 + optional.into_iter().filter(|on| *on).count();
     let gauges = if module.bars.is_empty() {
@@ -45,7 +41,7 @@ pub fn height(module: Module) -> f32 {
         HINT + ROW * module.bars.len() as f32
     };
     let own = own_rows::options_height(module);
-    ROW * rows as f32 + gauges + own + COMMAND_LINE * command as f32
+    ROW * rows as f32 + gauges + own
 }
 
 /// Of the rows about the one gauge of a module without bars.
@@ -61,21 +57,6 @@ fn has_label(module: Module) -> bool {
     module.parts.contains(&Part::Label)
 }
 
-/// The command that turning a plugin on allows. A bundled one runs the app itself, which needs no
-/// decision.
-pub fn shown_command(module: Module) -> Option<&'static str> {
-    module.command.filter(|_| module.customize.is_none())
-}
-
-/// The command in lines that fit. It has only ASCII characters, each as wide as any other.
-fn lines(command: &str) -> impl Iterator<Item = &str> {
-    const LENGTH: usize = 38;
-    command
-        .as_bytes()
-        .chunks(LENGTH)
-        .filter_map(|line| std::str::from_utf8(line).ok())
-}
-
 pub fn view(popup: &Popup, module: Module, paint: Paint) -> El {
     let choice = popup.edited().choice(module);
     let common = |common| common_row(common, choice, paint);
@@ -84,9 +65,7 @@ pub fn view(popup: &Popup, module: Module, paint: Paint) -> El {
     col()
         .key("options")
         .w_full()
-        .child(common(ENABLED))
-        // Beside the switch, as the rest may go past the screen's edge.
-        .children(shown_command(module).map(|command| command_row(command, paint)))
+        .child(enabled_row(choice, paint))
         .children(gauge_rows(popup, &choice, paint))
         .children(own_rows::option_rows(&choice, paint))
         .children(own_rows::check_row(popup, &choice, paint))
@@ -128,6 +107,16 @@ pub fn style_row(choice: &Choice, slot: usize, paint: Paint) -> El {
     link_row(("Style", state.to_owned()), paint, move |popup| {
         popup.go(Page::Style(module, slot, popup.who()));
     })
+}
+
+fn enabled_row(choice: Choice, paint: Paint) -> El {
+    let switch = Switch {
+        key: "Enabled".to_owned(),
+        label: "Enabled".to_owned(),
+        on: choice.enabled,
+        enabled: true,
+    };
+    switch_row(switch, paint, move |popup| popup.flip(choice.module))
 }
 
 fn common_row((label, is_on, flip): Common, choice: Choice, paint: Paint) -> El {
@@ -184,20 +173,4 @@ fn customize_row(name: &'static str, paint: Paint) -> El {
         .child(text("Accounts and more").font(BODY).color(paint.theme.text))
         .child(spacer())
         .child(button("Customize", paint, press).mr(-space::S2))
-}
-
-/// All of what turning a plugin on lets run.
-fn command_row(command: &'static str, paint: Paint) -> El {
-    const CODE: TextStyle = TextStyle::new(11.0, 400.0);
-    let theme = paint.theme;
-    let line = |line| {
-        let line = text(line).font(CODE.mono()).color(theme.text_secondary);
-        row().h(COMMAND_LINE).center_y().child(line)
-    };
-    let heading = text("Turned on, it runs").font(BODY).color(theme.text);
-    col()
-        .key("command")
-        .w_full()
-        .child(row().h(ROW).center_y().child(heading))
-        .children(lines(command).map(line))
 }

@@ -18,7 +18,7 @@ macro_rules! bundled {
     ($name:literal, $here:expr) => {
         Bundled {
             name: $name,
-            json: include_str!(concat!("../../../plugins/", $name, "/plugin.json")),
+            json: include_str!(concat!("../../../plugins/", $name, "/sysbeat.json")),
             here: $here,
         }
     };
@@ -63,7 +63,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|plugin| plugin.name)
 }
 
-/// The `plugin.json` of the one of that name.
+/// The `sysbeat.json` of the one of that name.
 pub fn json(name: &str) -> Option<&'static str> {
     ALL.iter()
         .find(|p| p.name == name)
@@ -114,7 +114,7 @@ mod tests {
             let own = customize(&folder, name).unwrap();
             let json = std::fs::read_to_string(own.join(FILE)).unwrap();
             assert_eq!(json, format!("{{\n  \"based_on\": \"{name}\"\n}}\n"));
-            let manifest = &Manifest::read(&own, FILE).unwrap()[0];
+            let manifest = &crate::contents::read(&own).unwrap().modules[0];
             let bundled = &ALL.iter().find(|p| p.name == name).unwrap();
             let bundled = &bundled.manifests().unwrap()[0];
             assert_eq!(manifest.command, bundled.command);

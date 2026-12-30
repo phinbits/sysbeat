@@ -1,5 +1,5 @@
 //! The app's other helper mode, `sysbeat check <folder>`: for whoever writes a plugin, to see whether
-//! it works without opening the app. It reads the folder's `plugin.json` as the app does, runs each
+//! it works without opening the app. It reads the folder's `sysbeat.json` as the app does, runs each
 //! module's command once and says what the app would make of it. It reads and changes no settings.
 
 mod keys;
@@ -13,7 +13,10 @@ use std::time::Duration;
 
 use sysbeat_core::Picked;
 
+use crate::added::Records;
+use crate::contents::{self, Contents};
 use crate::manifest::Manifest;
+use crate::styles::SharedStyle;
 use crate::text::shown;
 use crate::uses::drop_loops;
 use crate::{FILE, declared, find, module, said};
@@ -86,22 +89,47 @@ fn full(folder: &Path) -> io::Result<PathBuf> {
 }
 
 fn check_folder(folder: &Path, patience: Duration, report: &mut Report) {
-    if !folder.join(FILE).is_file() {
+    if !folder.join(FILE).is_file() && !contents::is_old(folder) {
         return report.problem(&format!("there is no {FILE} in that folder"));
     }
     keys::warn(folder, report);
-    match Manifest::read(folder, FILE) {
-        Ok(manifests) if !loops(folder, &manifests, report) => {
-            for manifest in manifests {
-                check_module(manifest, patience, report);
-            }
-            report.say(
-                "\nThe commands had the environment variables that this check had. An app started \
-                 from the Finder or at login may lack some of them.",
-            );
+    match contents::read(folder) {
+        Ok(contents) if !loops(folder, &contents.modules, report) => {
+            check_contents(contents, patience, report);
         }
         Ok(_) => {}
         Err(problem) => report.problem(&said(folder, &problem)),
+    }
+}
+
+fn check_contents(contents: Contents, patience: Duration, report: &mut Report) {
+    if contents.list {
+        let count = |count: usize, one: &str| match count {
+            1 => format!("1 {one}"),
+            n => format!("{n} {one}s"),
+        };
+        let modules = count(contents.modules.len(), "module");
+        let styles = count(contents.styles.len(), "style");
+        report.say(&format!("\n{}: {modules}, {styles}", contents.name));
+    }
+    contents.styles.iter().for_each(|s| say_style(s, report));
+    if contents.modules.is_empty() {
+        return;
+    }
+    for manifest in contents.modules {
+        check_module(manifest, patience, report);
+    }
+    report.say(
+        "\nThe commands had the environment variables that this check had. An app started from the \
+         Finder or at login may lack some of them.",
+    );
+}
+
+/// What picking it sets.
+fn say_style(style: &SharedStyle, report: &mut Report) {
+    report.say(&format!("\nStyle {}", style.name));
+    for (key, value) in style.values.spelled() {
+        report.say(&format!("  {key}: {value}"));
     }
 }
 
@@ -113,7 +141,7 @@ fn loops(folder: &Path, manifests: &[Manifest], report: &mut Report) -> bool {
     if manifests.iter().all(|m| m.uses.is_empty()) {
         return false;
     }
-    let mut found = find(parent);
+    let mut found = find(parent, &Records::new());
     found.problems.clear();
     drop_loops(&mut found);
     let name = folder.file_name().unwrap_or_default().to_string_lossy();

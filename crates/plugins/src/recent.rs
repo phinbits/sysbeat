@@ -21,6 +21,8 @@ pub type Variables = Vec<(String, String)>;
 
 struct Run {
     folder: PathBuf,
+    /// Another version of the plugin says something else.
+    stamp: Option<String>,
     command: Vec<String>,
     /// The variables of its options.
     options: Variables,
@@ -41,7 +43,8 @@ fn same(run: &Run, manifest: &Manifest) -> bool {
     let account = manifest.command.get(3);
     let fixed = account.is_none_or(|path| tools::home_path(path).is_absolute());
     let anywhere = !manifest.floor().is_zero() && fixed;
-    run.command == manifest.command && (anywhere || run.folder == manifest.folder)
+    run.command == manifest.command
+        && (anywhere || run.folder == manifest.folder && run.stamp == manifest.stamp)
 }
 
 /// How long after a run that said `news` the next one is due.
@@ -63,6 +66,7 @@ pub fn remember(manifest: &Manifest, options: &Variables, news: News) {
     recent.retain(|run| !same(run, manifest));
     recent.push(Run {
         folder: manifest.folder.clone(),
+        stamp: manifest.stamp.clone(),
         command: manifest.command.clone(),
         options: options.clone(),
         at: SystemTime::now(),

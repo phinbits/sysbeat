@@ -42,7 +42,7 @@ fn a_folder_without_a_plugin_is_a_problem() {
     let folder = plugins.write("a", "notes.txt", "");
     let (ok, out) = checked(&folder, PATIENCE);
     assert!(!ok);
-    has(&out, "problem: there is no plugin.json in that folder");
+    has(&out, "problem: there is no sysbeat.json in that folder");
     has(&out, "Not OK: 1 problem");
 }
 
@@ -54,7 +54,7 @@ fn a_bad_manifest_is_said_as_the_app_says_it() {
     let folder = plugins.write("a", FILE, json);
     let (ok, out) = checked(&folder, PATIENCE);
     assert!(!ok);
-    for problem in find(&plugins.0).problems {
+    for problem in find(&plugins.0, &Records::new()).problems {
         has(&out, &format!("problem: {problem}"));
     }
     has(&out, "warning: the unknown key \"comand\" is ignored");
@@ -79,7 +79,7 @@ fn the_bundled_plugins_and_the_examples_have_only_known_keys() {
     let plugins = Plugins::new("keys");
     for json in all {
         let folder = plugins.write("a", FILE, json);
-        Manifest::read(&folder, FILE).unwrap_or_else(|why| panic!("{why}: {json}"));
+        contents::read(&folder).unwrap_or_else(|why| panic!("{why}: {json}"));
         let mut out = Vec::new();
         let mut report = Report {
             out: &mut out,
@@ -88,6 +88,41 @@ fn the_bundled_plugins_and_the_examples_have_only_known_keys() {
         keys::warn(&folder, &mut report);
         assert_eq!(String::from_utf8(out).unwrap(), "", "{json}");
     }
+}
+
+#[test]
+fn a_file_by_its_old_name_is_one_problem() {
+    let plugins = Plugins::new("old");
+    let folder = plugins.write("a", "plugin.json", r#"{"name": "A", "comand": ["a"]}"#);
+    let (ok, out) = checked(&folder, PATIENCE);
+    assert!(!ok);
+    has(
+        &out,
+        "problem: Plugin a: rename its plugin.json to sysbeat.json",
+    );
+    has(&out, "Not OK: 1 problem");
+}
+
+#[test]
+fn styles_are_said_and_profiles_are_no_failure() {
+    let plugins = Plugins::new("styles");
+    let json = r#"{"name": "Looks", "profiles": [{"id": "x"}], "colour": 1, "styles": [
+        {"id": "neon", "name": "Neon", "parts": ["bar", "label"], "colors": "teal", "width": 1}]}"#;
+    let (ok, out) = checked(&plugins.write("a", FILE, json), PATIENCE);
+    assert!(ok, "{out}");
+    for line in [
+        "warning: profiles in a plugin aren't supported yet, so they are ignored",
+        "warning: the unknown key \"colour\" is ignored",
+        "warning: the unknown key \"width\" in styles is ignored",
+        "Looks: 0 modules, 1 style",
+        "Style Neon",
+        "parts: bar, label",
+        "colors: \"teal\"",
+        "OK",
+    ] {
+        has(&out, line);
+    }
+    assert!(!out.contains("environment"), "nothing was run: {out}");
 }
 
 #[cfg(unix)]
@@ -229,6 +264,28 @@ printf 'a\033[31mb %0500d\n' 0 >&2; echo '{"value": 1}'"#;
         ] {
             has(&out, line);
         }
+    }
+
+    #[test]
+    fn each_module_of_a_list_is_run_and_its_keys_are_known() {
+        let plugins = Plugins::new("lists");
+        plugins.write("all", "run.sh", r#"printf '{"value": "%s"}\n' "$1""#);
+        let json = r#"{"name": "All", "modules": [
+            {"id": "a", "name": "A", "command": ["sh", "run.sh", "one"], "lable": "X"},
+            {"id": "b", "name": "B", "command": ["sh", "run.sh", "two"], "interval": 60}]}"#;
+        let (ok, out) = checked(&plugins.write("all", FILE, json), PATIENCE);
+        assert!(ok, "{out}");
+        for line in [
+            "warning: the unknown key \"lable\" in modules is ignored",
+            "All: 2 modules, 0 styles",
+            "key: plugin.all.a",
+            "value: one",
+            "key: plugin.all.b",
+            "value: two",
+        ] {
+            has(&out, line);
+        }
+        assert_eq!(out.matches("warning").count(), 1, "{out}");
     }
 
     #[test]

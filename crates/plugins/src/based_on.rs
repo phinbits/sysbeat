@@ -1,4 +1,4 @@
-//! The optional `based_on` key: the `plugin.json` keeps all that it doesn't say from a bundled plugin,
+//! The optional `based_on` key: the `sysbeat.json` keeps all that it doesn't say from a bundled plugin,
 //! and so gets that one's later changes. Each top-level key it has replaces the bundled one as a
 //! whole. Only bundled plugins can be named, so there are no chains and no loops.
 

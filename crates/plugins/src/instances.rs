@@ -1,4 +1,4 @@
-//! The optional `instances` key: several modules from one `plugin.json`, such as one per account.
+//! The optional `instances` key: several modules from one `sysbeat.json`, such as one per account.
 
 use rune_json::Value;
 

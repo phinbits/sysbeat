@@ -2,8 +2,10 @@
 
 use rune::prefs::Prefs;
 use rune::rune_json::Value;
+use sysbeat_core::Module;
 
 use crate::facts::{Facts, Watch};
+use crate::saved::choice::enabled_key;
 use crate::saved::{Values, WIDGET};
 use crate::settings::Settings;
 
@@ -216,6 +218,26 @@ impl Profiles {
         }
     }
 
+    /// Turns modules off in all of them, whatever was allowed. What a profile turned off stays so.
+    pub fn forbid(&mut self, is_one: impl Fn(Module) -> bool) {
+        for choice in &mut self.normal.modules {
+            if !is_one(choice.module) {
+                continue;
+            }
+            choice.enabled = false;
+            let name = enabled_key(choice.module);
+            for profile in &mut self.list {
+                if profile
+                    .changes
+                    .get(&name)
+                    .is_some_and(|v| v.as_str().is_some())
+                {
+                    profile.changes.remove(&name);
+                }
+            }
+        }
+    }
+
     pub fn reset(&mut self, who: Who) {
         if let Some(profile) = self.get_mut(who) {
             profile.changes.clear();
@@ -269,7 +291,7 @@ impl Profiles {
 mod tests {
     use std::time::Duration;
 
-    use sysbeat_core::{AlertAt, Module};
+    use sysbeat_core::AlertAt;
 
     use super::*;
 
