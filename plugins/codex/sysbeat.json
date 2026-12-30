@@ -1,0 +1,12 @@
+{
+  "name": "Codex",
+  "label": "CDX",
+  "command": ["sysbeat", "usage", "codex"],
+  "interval": 300,
+  "percent": true,
+  "icon": "icon.svg",
+  "bars": [
+    { "id": "session", "name": "Session" },
+    { "id": "week", "name": "Week", "label": "WK", "text": false }
+  ]
+}

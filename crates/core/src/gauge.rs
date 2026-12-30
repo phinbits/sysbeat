@@ -1,18 +1,21 @@
-use crate::{ARROWS, DASH, Flags, History, Module, PER_SECOND, Part, Reading, Unit, format};
+use crate::render::{LABEL_SIZE, LONE_LABEL_SIZE};
+use crate::{
+    ARROWS, Bars, Color, DASH, Flags, History, LabelAt, Module, PER_SECOND, Part, Reading, Style,
+    Unit, format,
+};
+
+/// The longest label that can stand beside: more upright letters can't be read at this height.
+const UPRIGHT: usize = 3;
 
 // Widths in points.
 const LABEL_WIDTH: f32 = 20.0;
 pub(crate) const ARROW_WIDTH: f32 = 9.0;
 const PER_SECOND_WIDTH: f32 = 8.0;
-const LOOK_GAP: f32 = 3.0;
 pub(crate) const COLUMN_WIDTH: f32 = 2.0;
-const GAUGE_GAP: f32 = 7.0;
-/// Between bars without text, which belong together.
-const LONE_BAR_GAP: f32 = 3.0;
-const SHARED_GAP: f32 = 2.0;
+/// Between the bars of one plugin's gauges that stand close.
+pub(crate) const BAR_GAP: f32 = 1.0;
 /// Around the bars in a shared box.
 pub(crate) const BOX_INSET: f32 = 2.0;
-pub(crate) const EDGE: f32 = 1.0;
 /// Readings in a gauge's chart.
 pub(crate) const COLUMNS: usize = 14;
 /// How finely bars are drawn. A change too small to see isn't worth a redraw.
@@ -23,18 +26,24 @@ pub(crate) const STEPS: u8 = 32;
 pub struct Gauge {
     pub module: Module,
     pub(crate) label: bool,
+    /// What it is labelled, drawn or not.
+    pub(crate) name: String,
+    /// What it says. Not drawn without `value`, but always in `describe`.
     pub(crate) text: Text,
-    pub(crate) bar: Option<Bars>,
-    pub(crate) corners: Corners,
+    pub(crate) value: bool,
+    pub(crate) bar: bool,
+    pub(crate) pie: bool,
+    pub(crate) style: Bars,
     /// In `STEPS`. `None` when unknown, and always for rates.
     pub(crate) level: Option<u8>,
     /// Column heights in `STEPS`, oldest first.
     pub(crate) chart: Option<[u8; COLUMNS]>,
+    /// What the value, bar and chart are drawn in. `None` is the bar's own ink.
+    pub(crate) tint: Option<Color>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Text {
-    Nothing,
     Value(String),
     /// Upload over download.
     Rates {
@@ -44,152 +53,50 @@ pub(crate) enum Text {
     },
 }
 
-/// What the user chose for a gauge.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a gauge is drawn by, besides what was read.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Look {
-    pub parts: Flags,
+    pub style: Style,
     pub toggles: Flags,
-    pub bars: Bars,
-}
-
-/// How the bars of all gauges look.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Bars {
-    pub width: BarWidth,
-    pub backing: Backing,
-    pub corners: Corners,
-}
-
-/// Of the boxes. The keys name them in the settings file, so they must not change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Corners {
-    Square,
-    #[default]
-    Rounded,
-}
-
-impl Corners {
-    pub const ALL: [Self; 2] = [Self::Square, Self::Rounded];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Square => "square",
-            Self::Rounded => "rounded",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Square => "Square",
-            Self::Rounded => "Rounded",
-        }
-    }
-
-    /// The radius for a box this wide. A thin one gets less, or it would look like a pill.
-    pub(crate) fn radius(self, width: f32) -> f32 {
-        match self {
-            Self::Square => 0.0,
-            Self::Rounded => (width / 3.0).min(3.0),
-        }
-    }
-}
-
-/// The keys name them in the settings file, so they must not change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BarWidth {
-    Thin,
-    #[default]
-    Medium,
-    Wide,
-}
-
-impl BarWidth {
-    pub const ALL: [Self; 3] = [Self::Thin, Self::Medium, Self::Wide];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Thin => "thin",
-            Self::Medium => "medium",
-            Self::Wide => "wide",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Thin => "Thin",
-            Self::Medium => "Medium",
-            Self::Wide => "Wide",
-        }
-    }
-
-    fn points(self) -> f32 {
-        match self {
-            Self::Thin => 3.0,
-            Self::Medium => 5.0,
-            Self::Wide => 8.0,
-        }
-    }
-}
-
-/// What is behind the bars. The keys name them in the settings file, so they must not change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Backing {
-    Nothing,
-    /// Each bar has its own box.
-    #[default]
-    Each,
-    /// Neighbouring bars without text are close together in one box.
-    Shared,
-}
-
-impl Backing {
-    pub const ALL: [Self; 3] = [Self::Nothing, Self::Each, Self::Shared];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Nothing => "none",
-            Self::Each => "each",
-            Self::Shared => "shared",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Nothing => "None",
-            Self::Each => "Each",
-            Self::Shared => "Shared",
-        }
-    }
+    pub label: String,
 }
 
 impl Gauge {
+    /// `reading` and `history` are of this gauge alone, as `Module::limit` has them.
     pub fn new(module: Module, look: Look, (reading, history): (&Reading, &History)) -> Self {
         let Look {
-            parts,
+            style: Style { parts, color, bars },
             toggles,
-            bars,
+            label,
         } = look;
         let text = match module.unit {
-            _ if !parts.has(Part::Value) => Text::Nothing,
             Unit::Percent => Text::Value(module.text(reading)),
             Unit::Rate => rates(reading.levels, toggles),
         };
         Self {
             module,
             label: parts.has(Part::Label),
+            name: label,
             text,
-            bar: parts.has(Part::Bar).then_some(bars),
+            value: parts.has(Part::Value),
+            bar: parts.has(Part::Bar),
+            pie: parts.has(Part::Pie),
+            style: bars,
             level: module.percent(reading).map(steps),
-            corners: bars.corners,
             chart: parts.has(Part::Chart).then(|| columns(module, history)),
+            tint: module.tint(color, reading),
         }
     }
 
-    /// Its name, and its value where it shows one.
+    /// Whether any of it is drawn in a color of its own.
+    pub fn is_colored(&self) -> bool {
+        self.tint.is_some()
+    }
+
+    /// Its name and its value, for where the gauge can't be seen.
     pub fn describe(&self) -> String {
-        let label = self.module.label;
+        let label = &self.name;
         match &self.text {
-            Text::Nothing => label.to_owned(),
             Text::Value(value) => format!("{label} {value}"),
             Text::Rates {
                 rows: [up, down], ..
@@ -197,10 +104,22 @@ impl Gauge {
         }
     }
 
+    /// Whether its label is drawn in a column of its own.
+    pub(crate) fn is_beside(&self) -> bool {
+        let fits = (1..=UPRIGHT).contains(&self.name.chars().count());
+        self.label && fits && self.style.label == LabelAt::Beside
+    }
+
+    /// Whether its label is drawn with the rest of the text.
+    pub(crate) fn is_above(&self) -> bool {
+        self.label && !self.is_beside()
+    }
+
     pub(crate) fn text_width(&self) -> f32 {
         match self.text {
-            Text::Nothing if self.label => LABEL_WIDTH,
-            Text::Nothing => 0.0,
+            _ if !self.value && self.is_above() => self.widened(LABEL_WIDTH, LONE_LABEL_SIZE),
+            _ if !self.value => 0.0,
+            Text::Value(_) if self.is_above() => self.widened(self.module.width, LABEL_SIZE),
             Text::Value(_) => self.module.width,
             Text::Rates {
                 arrows, per_second, ..
@@ -211,29 +130,34 @@ impl Gauge {
         }
     }
 
-    fn is_lone_bar(&self) -> bool {
-        self.bar.is_some() && self.chart.is_none() && self.text_width() == 0.0
+    /// `usual`, or more for a label of the user's own that needs it. The module's own stays.
+    fn widened(&self, usual: f32, size: f32) -> f32 {
+        if self.name == self.module.label {
+            return usual;
+        }
+        usual.max(label_width(&self.name, size))
     }
 
-    /// Whether its bar is in a box with its neighbours.
-    pub(crate) fn is_boxed(&self) -> bool {
-        self.is_lone_bar() && self.bar.is_some_and(|b| b.backing == Backing::Shared)
+    pub(crate) fn bars_width(&self) -> f32 {
+        if !self.bar {
+            return 0.0;
+        }
+        self.style.width.points()
     }
+}
 
-    /// Where its bar and its chart start and end, side by side after the text, and its whole width.
-    pub(crate) fn columns(&self) -> ([[f32; 2]; 2], f32) {
-        let mut end = self.text_width();
-        let mut place = |width: f32| {
-            if width > 0.0 {
-                let left = if end > 0.0 { end + LOOK_GAP } else { end };
-                end = left + width;
-            }
-            [end - width, end]
-        };
-        let bar = place(self.bar.map_or(0.0, |bars| bars.width.points()));
-        let chart = place(self.chart.map_or(0.0, |c| COLUMN_WIDTH * c.len() as f32));
-        ([bar, chart], end)
-    }
+/// Close enough to the width of `text` in the gauge's font, which the layout can't ask: a label a
+/// little wider shrinks to fit.
+fn label_width(text: &str, size: f32) -> f32 {
+    let em = |c: char| match c {
+        'i' | 'j' | 'l' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' => 0.32,
+        'f' | 'r' | 't' | '-' | '(' | ')' | '[' | ']' | '/' => 0.45,
+        'M' | 'W' | 'm' | '@' | '%' => 0.95,
+        'A'..='Z' | 'w' => 0.72,
+        c if c.is_ascii() => 0.6,
+        _ => 1.0,
+    };
+    (text.chars().map(em).sum::<f32>() * size).ceil()
 }
 
 fn rates([down, up]: [Option<f32>; 2], toggles: Flags) -> Text {
@@ -265,94 +189,22 @@ fn steps(percent: f32) -> u8 {
     (percent.clamp(0.0, 100.0) / 100.0 * f32::from(STEPS)).round() as u8
 }
 
-/// Where each gauge starts and how wide it is, then the width of them all. In points. They depend
-/// only on which gauges there are, so the menu bar doesn't shift as values change.
-pub(crate) fn layout(gauges: &[Gauge]) -> (Vec<[f32; 2]>, f32) {
-    let mut end = EDGE;
-    let mut spans = Vec::with_capacity(gauges.len());
-    let mut before: Option<&Gauge> = None;
-    for gauge in gauges {
-        let gap = match before {
-            None => 0.0,
-            Some(before) if before.is_boxed() && gauge.is_boxed() => SHARED_GAP,
-            Some(before) if before.is_lone_bar() && gauge.is_lone_bar() => LONE_BAR_GAP,
-            Some(_) => GAUGE_GAP,
-        };
-        let was_boxed = before.is_some_and(Gauge::is_boxed);
-        let inset = if was_boxed != gauge.is_boxed() {
-            BOX_INSET
-        } else {
-            0.0
-        };
-        let (_, width) = gauge.columns();
-        let left = end + gap + inset;
-        spans.push([left, width]);
-        end = left + width;
-        before = Some(gauge);
-    }
-    if before.is_some_and(Gauge::is_boxed) {
-        end += BOX_INSET;
-    }
-    (spans, end + EDGE)
-}
-
-/// The width of the gauges side by side, in points.
-pub fn strip_width(gauges: &[Gauge]) -> f32 {
-    layout(gauges).1
-}
-
-/// `[x, y, width, height]` in physical desktop pixels.
-pub type ScreenRect = [i32; 4];
-
-/// A click on the gauges.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Click {
-    /// The gauge's own part of the screen, or all of them when `module` is `None`.
-    pub anchor: ScreenRect,
-    pub module: Option<Module>,
-}
-
-impl Click {
-    /// On no gauge in particular.
-    pub fn on_all(bounds: ScreenRect) -> Self {
-        Self {
-            anchor: bounds,
-            module: None,
-        }
-    }
-
-    /// Which of `gauges`, drawn in the middle of `bounds`, was clicked at `x`. A click between
-    /// two goes to the nearer one.
-    pub fn at(x: i32, bounds: ScreenRect, (gauges, scale): (&[Gauge], f32)) -> Self {
-        let (spans, total) = layout(gauges);
-        let [left, top, width, height] = bounds;
-        let origin = left as f32 + (width as f32 - total * scale) / 2.0;
-        let at = (x as f32 - origin) / scale;
-        let distance = |[left, width]: [f32; 2]| (left - at).max(at - left - width).max(0.0);
-        let nearest = gauges
-            .iter()
-            .zip(spans)
-            .min_by(|(_, a), (_, b)| distance(*a).total_cmp(&distance(*b)));
-        let Some((gauge, [start, width])) = nearest else {
-            return Self::on_all(bounds);
-        };
-        let x = (origin + start * scale).round() as i32;
-        Self {
-            anchor: [x, top, (width * scale).round() as i32, height],
-            module: Some(gauge.module),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Coloring;
+    use crate::layout::layout;
+    use crate::{Backing, BarWidth, Click, Corners, Info, Limits, Order, strip_width};
 
     fn look(parts: &[Part], bars: Bars) -> Look {
         Look {
-            parts: parts.iter().copied().collect(),
+            style: Style {
+                parts: parts.iter().copied().collect(),
+                color: Coloring::Plain,
+                bars,
+            },
             toggles: Flags::default(),
-            bars,
+            label: "CPU".into(),
         }
     }
 
@@ -387,11 +239,15 @@ mod tests {
 
     #[test]
     fn only_the_chosen_parts_take_room() {
-        let width = |parts: &[Part]| gauge(Module::CPU, parts).columns().1;
+        let width = |parts: &[Part]| gauge(Module::CPU, parts).spans().width;
         assert_eq!(width(&[Part::Bar]), 5.0);
         assert_eq!(width(&[Part::Label, Part::Bar]), LABEL_WIDTH + 8.0);
         assert_eq!(width(&[Part::Chart]), 28.0);
-        assert_eq!(width(&Part::ALL), 25.0 + 3.0 + 5.0 + 3.0 + 28.0);
+        assert_eq!(width(&[Part::Pie]), 16.0);
+        assert_eq!(
+            width(&Part::ALL),
+            25.0 + 3.0 + 5.0 + 3.0 + 16.0 + 3.0 + 28.0
+        );
     }
 
     #[test]
@@ -400,6 +256,7 @@ mod tests {
             corners: Corners::Square,
             width: BarWidth::Thin,
             backing: Backing::Shared,
+            ..Bars::default()
         };
         let gauge = |module, parts: &[Part]| {
             let data = (&Reading::default(), &History::new(1));
@@ -422,9 +279,33 @@ mod tests {
             let reading = Reading::percent(Some(percent));
             Gauge::new(Module::CPU, look, (&reading, &History::new(1)))
         };
-        assert_eq!(show(50.0, &[Part::Bar]), show(51.0, &[Part::Bar]));
-        assert_ne!(show(50.0, &[Part::Bar]), show(54.0, &[Part::Bar]));
-        assert_ne!(show(50.0, &[Part::Value]), show(51.0, &[Part::Value]));
+        for parts in [&[Part::Bar][..], &[Part::Value]] {
+            assert_eq!(show(50.0, parts), show(50.4, parts));
+            assert_ne!(show(50.0, parts), show(51.0, parts), "the tooltip says it");
+        }
+    }
+
+    #[test]
+    fn the_value_is_said_also_when_it_isn_t_drawn() {
+        let say = |module, parts: &[Part], reading| {
+            let look = look(parts, Bars::default());
+            Gauge::new(module, look, (&reading, &History::new(1))).describe()
+        };
+        let half = || Reading::percent(Some(50.0));
+        assert_eq!(say(Module::CPU, &[Part::Bar], half()), "CPU 50%");
+        assert_eq!(
+            say(Module::CPU, &[Part::Value], half()),
+            "CPU 50%",
+            "once with it drawn"
+        );
+        let unknown = say(Module::CPU, &[Part::Pie], Reading::default());
+        assert_eq!(unknown, format!("CPU {DASH}"));
+        let rates = Reading {
+            levels: [Some(2048.0), None],
+            ..Reading::default()
+        };
+        let chart = say(Module::NETWORK, &[Part::Chart], rates);
+        assert!(chart.contains('↑') && chart.contains(DASH), "{chart}");
     }
 
     #[test]
@@ -435,5 +316,70 @@ mod tests {
         }
         let columns = columns(Module::CPU, &history);
         assert_eq!((columns[0], columns[COLUMNS - 1]), (6, 19));
+    }
+
+    #[test]
+    fn a_short_label_beside_has_a_column_and_the_parts_their_order() {
+        use Part::{Bar, Chart, Label, Value};
+        let beside = |label| Bars {
+            label,
+            order: Order::new(["value", "label"]),
+            ..Bars::default()
+        };
+        let cpu = |parts: &[Part], at| {
+            let data = (&Reading::default(), &History::new(1));
+            Gauge::new(Module::CPU, look(parts, beside(at)), data)
+        };
+        let all = [Label, Value, Bar, Chart];
+        let spans = cpu(&all, LabelAt::Beside).spans();
+        let shown = [Value, Label, Bar, Chart].map(|part| spans.of(part));
+        assert_eq!(
+            shown,
+            [[0.0, 25.0], [27.0, 34.0], [36.0, 41.0], [44.0, 72.0]]
+        );
+        // Above, the order of the two doesn't matter to their one block.
+        assert_eq!(cpu(&all, LabelAt::Above).spans().width, 25.0 + 8.0 + 31.0);
+        let bar = cpu(&[Label, Bar], LabelAt::Beside);
+        assert_eq!(bar.spans().width, 7.0 + 2.0 + 5.0);
+        assert!(!bar.is_boxed());
+        let data = (&Reading::default(), &History::new(1));
+        let long = Look {
+            label: "Chip".into(),
+            ..look(&[Label, Value], beside(LabelAt::Beside))
+        };
+        let long = Gauge::new(Module::CPU, long, data);
+        assert!(!long.is_beside());
+        assert_eq!(long.spans().width, 25.0);
+    }
+
+    static PLUGIN: Info = Info {
+        key: "plugin.x",
+        ..Info::PERCENT
+    };
+
+    #[test]
+    fn the_gauges_of_one_plugin_stand_close_unless_apart() {
+        let plugin = Module::new(&PLUGIN);
+        let width = |limits, second: &[Part]| {
+            let bars = Bars {
+                limits,
+                ..Bars::default()
+            };
+            let data = (&Reading::default(), &History::new(1));
+            let first = Gauge::new(
+                plugin,
+                look(&[Part::Label, Part::Value, Part::Bar], bars),
+                data,
+            );
+            strip_width(&[first, Gauge::new(plugin, look(second, bars), data)])
+        };
+        // Edges, the first gauge's 33, the gap and the bar.
+        assert_eq!(width(Limits::Joined, &[Part::Bar]), 2.0 + 33.0 + 1.0 + 5.0);
+        assert_eq!(width(Limits::Apart, &[Part::Bar]), 2.0 + 33.0 + 7.0 + 5.0);
+        assert_eq!(width(Limits::Joined, &[Part::Pie]), 2.0 + 33.0 + 2.0 + 16.0);
+        assert_eq!(
+            width(Limits::Joined, &[Part::Value]),
+            2.0 + 33.0 + 3.0 + 25.0
+        );
     }
 }

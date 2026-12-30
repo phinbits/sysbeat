@@ -1,15 +1,30 @@
 //! Fixed states for snapshots: `--snap popup.png --scene busy`.
 
-use sysbeat_core::{Info, Line, Module, Part, Reading};
+use std::time::Duration;
 
+use rune::TextEdit;
+use sysbeat_core::{
+    Alert, BarInfo, Color, Coloring, Info, LabelAt, Levels, Line, Module, OptionInfo, Order, Part,
+    Preset, Reading, Swatch,
+};
+
+use crate::downloads::Job;
+use crate::faces::Target;
 use crate::monitor::Data;
 use crate::popup::{Page, Popup};
 use crate::profiles::When;
+use crate::profiles_page::Ending;
 use crate::settings::Settings;
+use crate::typed::Field;
+
+mod icons;
+mod shared;
+
+use shared::{LINKED, LONG, LONGEST, OWN_LOOKS, ROUTER, add_shared};
 
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 23] = [
+pub const ALL: [Scene; 69] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -73,18 +88,49 @@ pub const ALL: [Scene; 23] = [
         add_plugin(popup);
         popup.show(Page::Settings(Some(1)));
         popup.go(Page::Options(PLUGIN, Some(1)));
-        popup.change(|settings| settings.interval = std::time::Duration::from_secs(5));
+        popup.change(|settings| settings.interval = Duration::from_secs(5));
     }),
-    ("bars", |popup| {
+    ("default-style", |popup| {
         popup.show(Page::Settings(None));
-        popup.go(Page::Bars(None));
+        popup.go(Page::DefaultStyle(None));
     }),
-    ("bars-no-box", |popup| {
-        popup.show(Page::Bars(None));
-        popup.change(|settings| {
-            settings.bars.backing = sysbeat_core::Backing::Nothing;
-            settings.show_only_bars(true);
+    ("default-style-custom", |popup| {
+        popup.show(Page::DefaultStyle(None));
+        popup.restyle(Target::Default, |style| {
+            Preset::Bars.apply(style);
+            style.color = Coloring::Levels(Levels::preset(false));
         });
+    }),
+    ("colors", |popup| {
+        add_colors(popup);
+        page(popup, Page::Overview);
+    }),
+    ("style", |popup| {
+        popup.show(Page::Options(Module::CPU, None));
+        popup.go(Page::Style(Module::CPU, 0, None));
+    }),
+    // As the layout has it: other parts and a color of its own.
+    ("style-custom", |popup| {
+        popup.show(Page::Options(Module::CPU, None));
+        popup.go(Page::Style(Module::CPU, 0, None));
+        popup.restyle(Target::Gauge(Module::CPU, 0), |style| {
+            Preset::Pies.apply(style);
+            style.bars.label = LabelAt::Above;
+            style.color = Coloring::Levels(Levels::preset(false));
+        });
+    }),
+    ("options-custom", |popup| {
+        popup.show(Page::Options(Module::CPU, None));
+        popup.restyle(Target::Gauge(Module::CPU, 0), |style| {
+            style.parts.set(Part::Pie, true);
+        });
+    }),
+    ("style-levels", |popup| {
+        add_colors(popup);
+        popup.show(Page::Style(Module::BATTERY, 0, None));
+    }),
+    ("style-network", |popup| {
+        popup.show(Page::Style(Module::NETWORK, 0, None));
     }),
     ("options-network", |popup| {
         popup.show(Page::Module(Module::NETWORK));
@@ -94,9 +140,248 @@ pub const ALL: [Scene; 23] = [
         add_plugin(popup);
         popup.show(Page::Options(PLUGIN, None));
     }),
+    ("options-usage", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+        });
+        popup.show(Page::Options(USAGE, None));
+    }),
+    ("usage", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+        });
+        popup.show(Page::Module(USAGE));
+        popup.fill(USAGE, usage_data());
+    }),
+    // One plugin is on, and one that is off stands before it in the order.
+    ("settings-plugins", |popup| {
+        add_plugin(popup);
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+            settings.set(USAGE, |c| c.enabled = true);
+        });
+        popup.show(Page::Settings(None));
+    }),
+    ("plugins", |popup| {
+        add_plugin(popup);
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+            settings.set(USAGE, |c| c.enabled = true);
+        });
+        popup.show(Page::Settings(None));
+        popup.go(Page::Plugins(None));
+    }),
+    ("plugins-empty", |popup| {
+        popup.show(Page::Plugins(None));
+    }),
+    ("options-limits", |popup| {
+        add_usage(popup);
+        popup.show(Page::Options(USAGE, None));
+    }),
+    ("limit", |popup| {
+        add_usage(popup);
+        popup.show(Page::Options(USAGE, None));
+        popup.go(Page::Limit(USAGE, 0, None));
+    }),
+    ("limit-style", |popup| {
+        add_usage(popup);
+        popup.show(Page::Options(USAGE, None));
+        popup.go(Page::Limit(USAGE, 1, None));
+        popup.go(Page::Style(USAGE, 1, None));
+    }),
+    ("options-own", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(OWN));
+        });
+        popup.show(Page::Options(OWN, None));
+    }),
+    // The most a plugin can have: six limits and six options.
+    ("options-most", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(MOST));
+        });
+        popup.show(Page::Options(MOST, None));
+    }),
+    ("default-style-beside", |popup| {
+        popup.show(Page::DefaultStyle(None));
+        popup.restyle(Target::Default, |style| {
+            style.bars.label = LabelAt::Beside;
+            style.bars.order = Order::new(["value", "label", "bar", "chart"]);
+        });
+    }),
+    ("usage-session", |popup| {
+        add_usage(popup);
+        change(popup, |settings| {
+            settings.set(USAGE, |c| c.faces[1].gauge = false);
+        });
+        popup.show(Page::Module(USAGE));
+        popup.fill(USAGE, usage_data());
+    }),
+    ("alert-own", |popup| {
+        alerts(popup, &[85]);
+    }),
+    // As many chips as there can be, with the widest numbers.
+    ("alerts-two-own", |popup| {
+        alerts(popup, &[10, 80, 99]);
+    }),
+    ("alert-field", |popup| {
+        alerts(popup, &[90]);
+        popup.type_into(Field::Level(Module::CPU, 0), None);
+    }),
+    ("step-field", |popup| {
+        popup.show(Page::Style(Module::BATTERY, 0, None));
+        let target = Target::Gauge(Module::BATTERY, 0);
+        popup.restyle(target, |style| {
+            style.color = Coloring::Levels(Levels::preset(true));
+        });
+        popup.type_into(Field::Step(target, 1), Some(20));
+    }),
+    ("profile-typed", |popup| {
+        add_profiles(popup);
+        popup.set_when(Some(1), When::BatteryBelow(99));
+        popup.show(Page::Profile(1));
+    }),
+    ("profile-field", |popup| {
+        add_profiles(popup);
+        popup.show(Page::Profile(1));
+        popup.type_into(Field::Below(1), None);
+    }),
+    // The widest a typed time can be.
+    ("check-typed", |popup| {
+        add_usage(popup);
+        change(popup, |settings| {
+            settings.set(USAGE, |c| c.every = Some(Duration::from_secs(1439 * 60)));
+        });
+        popup.show(Page::Options(USAGE, None));
+    }),
+    // Times too wide for four of them.
+    ("check-long", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(SELDOM));
+            settings.set(SELDOM, |c| c.every = Some(Duration::from_secs(1439 * 60)));
+        });
+        popup.show(Page::Options(SELDOM, None));
+    }),
+    ("check-field", |popup| {
+        add_usage(popup);
+        popup.show(Page::Options(USAGE, None));
+        popup.type_into(Field::Every(USAGE), None);
+    }),
+    ("consent", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(ROUTER, None));
+    }),
+    ("consent-changed", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.plugins[0].changed = true;
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(ROUTER, None));
+    }),
+    ("consent-by-hand", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Consent(PLUGIN, None));
+    }),
+    // The longest command, link and names, for a profile.
+    ("consent-longest", |popup| {
+        add_shared(popup, &[&LONGEST]);
+        add_profiles(popup);
+        popup.show(Page::Plugin(LONGEST.folder, Some(1)));
+        popup.go(Page::Consent(LONG, Some(1)));
+    }),
+    ("plugin", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Plugin(LINKED.folder, None));
+    }),
+    ("plugin-longest", |popup| {
+        add_shared(popup, &[&LONGEST]);
+        add_profiles(popup);
+        popup.plugins[0].changed = true;
+        popup.show(Page::Plugins(Some(1)));
+        popup.go(Page::Plugin(LONGEST.folder, Some(1)));
+    }),
+    ("plugin-by-hand", |popup| {
+        add_shared(popup, &[&OWN_LOOKS]);
+        popup.show(Page::Plugins(None));
+        popup.go(Page::Plugin(OWN_LOOKS.folder, None));
+    }),
+    ("plugin-updating", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        popup.job = Some(Job::Update(LINKED.folder));
+    }),
+    ("plugin-remove", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        popup.confirming = Some(Ending::Remove);
+    }),
+    ("plugin-note", |popup| {
+        add_shared(popup, &[&LINKED]);
+        popup.show(Page::Plugin(LINKED.folder, None));
+        let note = "Updated to v1.3 (bbbbbbb). It is off until you turn it on again.";
+        popup.note = Some((Some(LINKED.folder), note.into()));
+    }),
+    ("plugins-shared", |popup| {
+        add_plugin(popup);
+        add_shared(popup, &[&LINKED, &LONGEST, &OWN_LOOKS]);
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(USAGE));
+            settings.set(USAGE, |c| c.enabled = true);
+            settings.set(ROUTER, |c| c.enabled = true);
+        });
+        popup.show(Page::Settings(None));
+        popup.go(Page::Plugins(None));
+    }),
+    ("plugins-link", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+    }),
+    ("plugins-adding", |popup| {
+        add_plugin(popup);
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+        popup.job = Some(Job::Add);
+    }),
+    ("plugins-link-note", |popup| {
+        popup.show(Page::Plugins(None));
+        popup.ask_for_link();
+        popup.link = TextEdit::new("https://github.com/alice/all-of-my-plugins/tree/main/weather");
+        let note = "GitHub has no public repo there with a branch or tag main";
+        popup.note = Some((None, note.into()));
+    }),
+    ("default-style-shared", |popup| {
+        add_shared(popup, &[&LINKED, &LONGEST]);
+        popup.show(Page::DefaultStyle(None));
+        let neon = popup.plugins[0].styles[0].values;
+        popup.restyle(Target::Default, |style| neon.apply(style));
+    }),
+    // One that has only styles.
+    ("plugin-looks", |popup| {
+        add_shared(popup, &[&OWN_LOOKS]);
+        popup.plugins[0].added = LINKED.plugin().added;
+        popup.show(Page::Plugin(OWN_LOOKS.folder, None));
+    }),
+    ("icons-overview", icons::overview),
+    ("icons-settings", icons::settings),
+    ("icons-plugins", icons::plugins),
 ];
 
+/// The CPU's page with these levels on.
+fn alerts(popup: &mut Popup, levels: &[u8]) {
+    popup.show(Page::Options(Module::CPU, None));
+    popup.change(|settings| {
+        settings.set(Module::CPU, |c| c.faces[0].alerts.set(90, true));
+    });
+    for level in levels {
+        crate::alert_row::add_level(popup, (Module::CPU, 0), u64::from(*level));
+    }
+}
+
 const LENGTH: usize = 61;
+const ORANGE: Color = Color::Named(Swatch::Orange);
 
 static PLUGIN_INFO: Info = Info {
     key: "plugin.weather",
@@ -110,13 +395,176 @@ static PLUGIN_INFO: Info = Info {
 };
 const PLUGIN: Module = Module::new(&PLUGIN_INFO);
 
+const fn alert() -> Option<Alert> {
+    Some(Alert {
+        limits: &[80, 90, 95],
+        below: false,
+        title: "It is high",
+        text: "At {}.",
+    })
+}
+
+static USAGE_INFO: Info = Info {
+    key: "plugin.claude",
+    name: "Claude",
+    label: "CLD",
+    enabled: false,
+    command: Some("sysbeat usage claude"),
+    customize: Some("claude"),
+    every: Some(Duration::from_secs(900)),
+    shortest: Duration::from_secs(300),
+    alert: alert(),
+    bars: &[
+        BarInfo {
+            label: "CLD",
+            ..BarInfo::new("session", "Session")
+        },
+        BarInfo {
+            label: "WK",
+            text: false,
+            ..BarInfo::new("week", "Week")
+        },
+        BarInfo {
+            label: "FBL",
+            on: false,
+            ..BarInfo::new("fable", "Fable")
+        },
+    ],
+    ..Info::PERCENT
+};
+const USAGE: Module = Module::new(&USAGE_INFO);
+
+static SELDOM_INFO: Info = Info {
+    key: "plugin.seldom",
+    name: "Seldom",
+    label: "SLD",
+    enabled: false,
+    command: Some("./seldom.sh"),
+    every: Some(Duration::from_secs(5000)),
+    ..Info::PERCENT
+};
+const SELDOM: Module = Module::new(&SELDOM_INFO);
+
+const fn switch(id: &'static str, name: &'static str) -> OptionInfo {
+    OptionInfo {
+        id,
+        name,
+        choices: &[],
+        default: 1,
+    }
+}
+
+static MOST_INFO: Info = Info {
+    key: "plugin.most",
+    name: "Everything",
+    label: "ALL",
+    enabled: false,
+    command: Some("./everything.sh --with a rather long list of arguments to show"),
+    every: Some(Duration::from_secs(10)),
+    alert: alert(),
+    bars: &[
+        BarInfo::new("a", "Gemini 5h"),
+        BarInfo::new("b", "Gemini week"),
+        BarInfo::new("c", "Claude 5h"),
+        BarInfo::new("d", "Claude week"),
+        BarInfo::new("e", "Fable"),
+        BarInfo::new("f", "Month"),
+    ],
+    options: &[
+        switch("a", "First"),
+        switch("b", "Second"),
+        switch("c", "Third"),
+        switch("d", "Fourth"),
+        switch("e", "Fifth"),
+        switch("f", "Sixth"),
+    ],
+    ..Info::PERCENT
+};
+const MOST: Module = Module::new(&MOST_INFO);
+
+/// A plugin with options of its own, one of them too wide to stand beside its name.
+static OWN_INFO: Info = Info {
+    key: "plugin.forecast",
+    name: "Forecast",
+    label: "FC",
+    enabled: false,
+    command: Some("./forecast.sh"),
+    every: Some(Duration::from_secs(60)),
+    options: &[
+        OptionInfo {
+            id: "rain",
+            name: "Show rain",
+            choices: &[],
+            default: 1,
+        },
+        OptionInfo {
+            id: "unit",
+            name: "Unit",
+            choices: &[("c", "°C"), ("f", "°F")],
+            default: 0,
+        },
+        OptionInfo {
+            id: "range",
+            name: "Show the forecast for",
+            choices: &[("h", "Hour"), ("d", "Day"), ("w", "Week"), ("m", "Month")],
+            default: 1,
+        },
+    ],
+    ..Info::PERCENT
+};
+const OWN: Module = Module::new(&OWN_INFO);
+
+fn usage_data() -> Data {
+    let limit = |name: &str, text: &str, percent| Line::Level {
+        name: name.to_owned(),
+        text: text.to_owned(),
+        percent: Some(percent),
+    };
+    let mut data = Data::new(LENGTH);
+    data.reading = Reading {
+        bars: vec![Some(15.0), Some(46.0), Some(2.0)],
+        detail: Some("Week (all models)".to_owned()),
+        ..Reading::percent(Some(46.0))
+    };
+    data.history.push(&data.reading);
+    data.details = Some(vec![
+        limit("Session", "15%, resets Dec 30 at 6:10am", 15.0),
+        limit("Week (all models)", "46%, resets Jan 3 at 1am", 46.0),
+        limit("Claude and GPT week", "2%, resets in 3 d 4 h", 2.0),
+    ]);
+    data
+}
+
 fn change(popup: &mut Popup, change: fn(&mut Settings)) {
     popup.change(change);
+}
+
+/// A plugin with limits that is on.
+fn add_usage(popup: &mut Popup) {
+    change(popup, |settings| {
+        settings.modules.push(settings.choice(USAGE));
+        settings.set(USAGE, |c| c.enabled = true);
+    });
 }
 
 fn add_plugin(popup: &mut Popup) {
     change(popup, |settings| {
         settings.modules.push(settings.choice(PLUGIN));
+    });
+}
+
+/// One color, and by level both ways.
+fn add_colors(popup: &mut Popup) {
+    change(popup, |settings| {
+        let green = Coloring::One(Color::Named(Swatch::Green));
+        let rising = Levels::new(&[(0, Color::Named(Swatch::Teal)), (60, ORANGE)]);
+        let falling = Coloring::Levels(Levels::preset(true));
+        let own = |module| Target::Gauge(module, 0);
+        settings.restyle(own(Module::CPU), |style| style.color = green);
+        settings.restyle(own(Module::MEMORY), |style| {
+            style.color = rising.map_or(style.color, Coloring::Levels);
+        });
+        settings.restyle(own(Module::BATTERY), |style| style.color = falling);
     });
 }
 

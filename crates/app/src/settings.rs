@@ -1,12 +1,14 @@
 use std::time::Duration;
 
-use sysbeat_core::{Bars, Flags, Module, Part};
+use sysbeat_core::{Flags, MOST_BARS, Module, Picked, Style};
+
+use crate::faces::Face;
 
 /// How much history the popup charts.
 pub const HISTORY_WINDOW: Duration = Duration::from_secs(120);
 
 /// Seconds between samples to choose from.
-pub const INTERVALS: [u64; 4] = [1, 2, 3, 5];
+pub const INTERVALS: [u64; 5] = [1, 2, 3, 5, 10];
 
 /// Where the gauges are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +47,8 @@ pub struct Settings {
     pub modules: Vec<Choice>,
     pub interval: Duration,
     pub place: Place,
-    pub bars: Bars,
+    /// The default style of all gauges.
+    pub style: Style,
     /// The top left of the floating widget in desktop pixels, once dragged somewhere.
     pub widget: Option<(i32, i32)>,
 }
@@ -56,50 +59,42 @@ pub struct Choice {
     pub module: Module,
     /// Off, it is nowhere to be seen but in the settings, and never read.
     pub enabled: bool,
-    pub gauge: bool,
     pub overview: bool,
     /// Whether it has a panel of its own.
     pub panel: bool,
     /// Whether it is read while nothing shows it, so that its chart is full when opened.
     pub always: bool,
-    /// What its gauge consists of.
-    pub parts: Flags,
     pub toggles: Flags,
-    /// The percentage to alert at.
-    pub limit: Option<u8>,
+    /// What is chosen for the module's own options.
+    pub options: Picked,
+    /// How often a plugin's command runs, if not as often as the plugin says.
+    pub every: Option<Duration>,
+    /// One for each of the module's `Info::bars`, or the first alone without any.
+    pub faces: [Face; MOST_BARS],
+    /// The order of the bars' gauges.
+    pub order: [u8; MOST_BARS],
 }
 
 impl Choice {
     pub fn new(module: Module) -> Self {
         let toggles = module.toggles.iter().enumerate();
+        let mut options = Picked::default();
+        for (picked, option) in options.iter_mut().zip(module.options) {
+            *picked = option.default;
+        }
+        let face = |slot: usize| Face::new(module.bars.get(slot).is_none_or(|bar| bar.on));
         Self {
             module,
             enabled: module.enabled,
-            gauge: true,
             overview: true,
             panel: true,
             always: false,
-            parts: module.default_parts.iter().copied().collect(),
             toggles: toggles.filter(|(_, t)| t.on).map(|(i, _)| i).collect(),
-            limit: None,
+            options,
+            every: None,
+            faces: std::array::from_fn(face),
+            order: std::array::from_fn(|slot| slot as u8),
         }
-    }
-
-    pub fn has_gauge(&self) -> bool {
-        self.enabled && self.gauge
-    }
-
-    pub fn can_have_bar(&self) -> bool {
-        self.module.parts.contains(&Part::Bar)
-    }
-
-    /// A gauge needs something to show, and a label alone isn't.
-    pub fn can_change(&self, part: Part) -> bool {
-        let mut parts = self.parts;
-        parts.set(part, !parts.has(part));
-        [Part::Value, Part::Bar, Part::Chart]
-            .into_iter()
-            .any(|part| parts.has(part))
     }
 }
 
@@ -109,7 +104,7 @@ impl Settings {
             modules: modules.iter().copied().map(Choice::new).collect(),
             interval: Duration::from_secs(2),
             place: Place::Auto,
-            bars: Bars::default(),
+            style: Style::default(),
             widget: None,
         }
     }
@@ -144,14 +139,6 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_gauge_keeps_something_to_show() {
-        let mut choice = Choice::new(Module::CPU);
-        assert!(choice.can_change(Part::Bar) && choice.can_change(Part::Label));
-        choice.parts = [Part::Label, Part::Bar].into_iter().collect();
-        assert!(!choice.can_change(Part::Bar) && choice.can_change(Part::Label));
-    }
 
     #[test]
     fn a_moved_module_takes_the_place_of_its_target() {

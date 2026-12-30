@@ -4,15 +4,18 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use sysbeat_core::{Alerts, Ask, Meter, Module};
+use sysbeat_core::{Alerts, Ask, Gauged, Meter, Module, Reading};
 
 use crate::monitor::{Data, Listener, Monitor, Need, Run, View};
 use crate::settings::{Choice, Settings};
 
+mod hand;
+
 /// Between two readings of a meter that needs both to know anything.
 const SETTLE: Duration = Duration::from_millis(500);
 /// How long a meter nothing needs is kept: starting one costs more than a reading, and the popup
-/// is often opened again soon. On macOS a disk's free space may not be asked for more often.
+/// is often opened again soon. A plugin's run that is going has this long to end. On macOS a disk's
+/// free space may not be asked for more often.
 const LINGER: Duration = Duration::from_secs(30);
 /// How often to look whether another profile applies. The systems would also tell, each fact in
 /// its own way, but a look costs next to nothing and only happens while a profile asks for it.
@@ -37,6 +40,9 @@ struct Running {
     read_at: Option<Instant>,
     settling: Settling,
     unneeded_since: Option<Instant>,
+    started_at: Instant,
+    /// Whether its meter got the readings it uses.
+    handed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,6 +86,7 @@ impl Worker {
                 break;
             }
             let next = self.round(Instant::now());
+            self.monitor.answer(answered);
             let timeout = next.map(|at| at.duration_since(Instant::now()));
             self.monitor.wait(answered, timeout);
         }
@@ -138,12 +145,17 @@ impl Worker {
         let choices = &round.settings.modules;
         self.running
             .retain(|module, _| choices.iter().any(|c| c.module == *module));
-        for choice in choices {
-            let need = if round.away {
+        let needs = Need::all(choices, |choice| {
+            if round.away {
                 Need::while_away(choice)
             } else {
                 Need::of(choice, round.view, self.seen)
-            };
+            }
+        });
+        let mut order: Vec<_> = choices.iter().zip(needs).collect();
+        // Those that use others come last, to get what was read in this round.
+        order.sort_by_key(|(choice, _)| !choice.module.uses.is_empty());
+        for (choice, need) in order {
             match need {
                 Need::Nothing => self.rest(choice.module, round.now),
                 need => self.serve(choice, need, round),
@@ -159,6 +171,11 @@ impl Worker {
         let Some(running) = self.running.get_mut(&module) else {
             return;
         };
+        if running.unneeded_since.is_none()
+            && let Some(meter) = &mut running.meter
+        {
+            meter.rest();
+        }
         let since = *running.unneeded_since.get_or_insert(now);
         if now - since >= LINGER {
             self.running.remove(&module);
@@ -167,10 +184,18 @@ impl Worker {
 
     fn serve(&mut self, choice: &Choice, need: Need, round: &Round) {
         let module = choice.module;
-        let running = self
-            .running
+        self.running
             .entry(module)
-            .or_insert_with(|| Running::start(module));
+            .or_insert_with(|| Running::start(module, round.now));
+        if let Some(running) = self.running.get_mut(&module)
+            && let Some(meter) = &mut running.meter
+        {
+            meter.configure(choice.options, choice.every);
+        }
+        self.hand(module, round);
+        let Some(running) = self.running.get_mut(&module) else {
+            return;
+        };
         let (brief, has_details) = {
             let mut state = self.monitor.lock();
             let capacity = round.settings.history_len();
@@ -237,26 +262,41 @@ impl Worker {
     }
 
     fn alert(&mut self, round: &Round) {
-        let choices = round.settings.modules.iter().filter(|c| c.enabled);
-        let limits = choices.filter_map(|c| Some((c.module, c.limit?)));
-        let due: Vec<(Module, f32)> = {
+        let due: Vec<(Gauged, Reading)> = {
             let state = self.monitor.lock();
             let needed = |module| {
                 let running = self.running.get(&module);
                 !round.away && running.is_some_and(|r| r.unneeded_since.is_none())
             };
-            let current = limits.map(|(module, limit)| {
+            // As their gauges have them.
+            let mut current = Vec::new();
+            for choice in round.settings.modules.iter().filter(|c| c.enabled) {
+                let module = choice.module;
                 let data = state.data.get(&module).filter(|_| needed(module));
-                (module, limit, data.map(|d| &d.reading))
-            });
-            let due = self.alerts.check(current, round.now);
-            let percent = |module: Module| module.percent(&state.data.get(&module)?.reading);
+                for slot in choice.slots() {
+                    let at = choice.faces[slot].alerts;
+                    // Also without a level on, so that what was told isn't forgotten.
+                    if at.is_empty() && !self.alerts.remembers((module, slot)) {
+                        continue;
+                    }
+                    let reading = data.map(|d| choice.reading(&d.reading, slot));
+                    current.push(((module, slot), at, reading));
+                }
+            }
+            let readings = current.iter();
+            let readings = readings.map(|(gauge, at, r)| (*gauge, *at, r.as_deref()));
+            let due = self.alerts.check(readings, round.now);
+            let read = |gauge: Gauged| {
+                let mut current = current.iter();
+                let (_, _, reading) = current.find(|(g, ..)| *g == gauge)?;
+                Some(reading.as_deref()?.clone())
+            };
             due.into_iter()
-                .filter_map(|module| Some((module, percent(module)?)))
+                .filter_map(|gauge| Some((gauge, read(gauge)?)))
                 .collect()
         };
-        for (module, percent) in due {
-            (self.listener.on_alert)(module, percent);
+        for (gauge, reading) in due {
+            (self.listener.on_alert)(gauge, &reading);
         }
     }
 
@@ -278,12 +318,14 @@ impl Worker {
 }
 
 impl Running {
-    fn start(module: Module) -> Self {
+    fn start(module: Module, now: Instant) -> Self {
         Self {
             meter: logged(module, (module.start)()),
             read_at: None,
             settling: Settling::Fresh,
             unneeded_since: None,
+            started_at: now,
+            handed: false,
         }
     }
 
@@ -320,3 +362,5 @@ fn logged<T>(module: Module, result: std::io::Result<T>) -> Option<T> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uses_tests;

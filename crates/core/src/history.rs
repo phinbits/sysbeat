@@ -9,6 +9,8 @@ const QUIET: f32 = 10.0 * 1024.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct History {
     levels: VecDeque<[Option<f32>; 2]>,
+    /// Those of each reading, for the history of each.
+    bars: VecDeque<Vec<Option<f32>>>,
     capacity: usize,
 }
 
@@ -17,6 +19,7 @@ impl History {
     pub fn new(capacity: usize) -> Self {
         Self {
             levels: VecDeque::new(),
+            bars: VecDeque::new(),
             capacity,
         }
     }
@@ -24,8 +27,21 @@ impl History {
     pub fn push(&mut self, reading: &Reading) {
         if self.levels.len() == self.capacity {
             self.levels.pop_front();
+            self.bars.pop_front();
         }
         self.levels.push_back(reading.levels);
+        self.bars.push_back(reading.bars.clone());
+    }
+
+    /// As `Module::limit` has each reading.
+    pub fn limit(&self, (slot, first): (usize, bool)) -> Self {
+        let mut limit = self.clone();
+        for (levels, bars) in limit.levels.iter_mut().zip(&self.bars) {
+            if !bars.is_empty() || !first {
+                levels[0] = bars.get(slot).copied().flatten();
+            }
+        }
+        limit
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = [Option<f32>; 2]> + ExactSizeIterator {

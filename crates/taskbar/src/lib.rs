@@ -5,6 +5,8 @@
 //! when Explorer restarts. On macOS, whether the menu bar shows this app's item. On both, where
 //! the pointer is, whether the user is away, and whether there is an external display. Other platforms have none of it.
 
+#[cfg(target_os = "macos")]
+mod appearance;
 #[cfg(any(windows, target_os = "macos"))]
 mod away;
 #[cfg(any(windows, target_os = "macos"))]
@@ -19,6 +21,8 @@ mod surface;
 #[cfg(windows)]
 mod taskbar;
 
+#[cfg(target_os = "macos")]
+pub use appearance::menu_bar_dark;
 #[cfg(target_os = "macos")]
 pub use away::watch as watch_away;
 #[cfg(any(windows, target_os = "macos"))]

@@ -1,6 +1,10 @@
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use rune::{Tray, TrayError, TrayEvent, TrayIcon, TraySpec};
+#[cfg(target_os = "macos")]
+use sysbeat_core::GaugeStyle;
 use sysbeat_core::{Click, Gauge, GaugeRenderer, ScreenRect};
 
 /// The menu bar item on macOS, the notification icon elsewhere.
@@ -10,6 +14,9 @@ pub struct Indicator {
     renderer: Arc<GaugeRenderer>,
     actions: Actions,
     shown: Mutex<Shown>,
+    /// Whether the menu bar is dark, which only colored gauges need to know.
+    #[cfg(target_os = "macos")]
+    dark: AtomicBool,
     /// For what the tray calls.
     me: Weak<Self>,
 }
@@ -47,6 +54,8 @@ impl Indicator {
             renderer,
             actions,
             shown: Mutex::new((gauges.clone(), form)),
+            #[cfg(target_os = "macos")]
+            dark: AtomicBool::new(true),
             me: me.clone(),
         });
         indicator.update(&gauges, form)?;
@@ -69,6 +78,22 @@ impl Indicator {
         Ok(())
     }
 
+    /// Redraws colored gauges when the menu bar turned light or dark, which macOS only tells the
+    /// main thread.
+    #[cfg(target_os = "macos")]
+    pub fn follow_appearance(&self) {
+        let Some(dark) = sysbeat_taskbar::menu_bar_dark() else {
+            return;
+        };
+        if self.dark.swap(dark, Ordering::Relaxed) == dark {
+            return;
+        }
+        let shown = lock(&self.shown);
+        if let Err(error) = self.update(&shown.0, shown.1) {
+            eprintln!("sysbeat: tray icon: {error}");
+        }
+    }
+
     fn update(&self, gauges: &[Gauge], form: Form) -> Result<(), TrayError> {
         if form == Form::Hidden {
             // Dropped without the lock: that waits for the tray's thread, which may want it.
@@ -82,13 +107,13 @@ impl Indicator {
             return Ok(());
         };
         #[cfg(target_os = "macos")]
-        tray.set_icon(icon(&self.renderer, gauges, form)?)?;
+        tray.set_icon(icon(&self.renderer, (gauges, form), self.dark_bar())?)?;
         tray.set_tooltip(tooltip(gauges));
         Ok(())
     }
 
     fn make(&self, gauges: &[Gauge], form: Form) -> Result<Tray, TrayError> {
-        let icon = icon(&self.renderer, gauges, form)?;
+        let icon = icon(&self.renderer, (gauges, form), self.dark_bar())?;
         let spec = TraySpec::new(crate::APP_ID, "Sysbeat", icon).tooltip(tooltip(gauges));
         let me = self.me.clone();
         Tray::new(spec, move |event| {
@@ -96,6 +121,17 @@ impl Indicator {
                 indicator.hear(&event);
             }
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn dark_bar(&self) -> bool {
+        self.dark.load(Ordering::Relaxed)
+    }
+
+    /// Only the menu bar item is inked to suit its bar.
+    #[cfg(not(target_os = "macos"))]
+    fn dark_bar(&self) -> bool {
+        false
     }
 
     fn hear(&self, event: &TrayEvent) {
@@ -134,36 +170,36 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Labels, values and bars, or when small just bars, tinted by macOS to suit the menu bar.
+/// Labels, values and bars, or when small just bars. Without colors it is a template, which macOS
+/// tints to suit the menu bar. With one, the plain parts are inked here for a dark or light bar.
 #[cfg(target_os = "macos")]
-fn icon(renderer: &GaugeRenderer, gauges: &[Gauge], form: Form) -> Result<TrayIcon, TrayError> {
+fn icon(
+    renderer: &GaugeRenderer,
+    (gauges, form): (&[Gauge], Form),
+    dark: bool,
+) -> Result<TrayIcon, TrayError> {
     const POINTS: f32 = 22.0;
     const SMALL: f32 = 16.0;
     if form == Form::Small {
-        let [one, two] = [1.0, 2.0].map(|scale| {
+        let images = [1.0, 2.0].map(|scale| {
             let size = (SMALL * scale) as u32;
             renderer.icon(gauges, size, [0; 3])
         });
-        return Ok(template([one, two], (SMALL, SMALL)));
+        return Ok(image(images, (SMALL, SMALL)));
     }
+    let colored = gauges.iter().any(Gauge::is_colored);
+    let ink = if colored && dark { [255; 3] } else { [0; 3] };
     let [one, two] = [1.0f32, 2.0].map(|scale| {
         let height = (POINTS * scale) as u32;
-        renderer.strip(
-            gauges,
-            sysbeat_core::GaugeStyle {
-                height,
-                scale,
-                ink: [0; 3],
-            },
-        )
+        renderer.strip(gauges, GaugeStyle { height, scale, ink })
     });
     let width = two.width as f32 / 2.0;
-    Ok(template([one, two], (width, POINTS)))
+    Ok(image([one, two], (width, POINTS)).template(!colored))
 }
 
-/// An image at one and two pixels per point.
+/// A template image at one and two pixels per point.
 #[cfg(target_os = "macos")]
-fn template([one, two]: [sysbeat_core::Image; 2], (width, height): (f32, f32)) -> TrayIcon {
+fn image([one, two]: [sysbeat_core::Image; 2], (width, height): (f32, f32)) -> TrayIcon {
     TrayIcon::rgba(two.width, two.height, two.rgba)
         .with_rgba(one.width, one.height, one.rgba)
         .point_size(width, height)
@@ -172,7 +208,7 @@ fn template([one, two]: [sysbeat_core::Image; 2], (width, height): (f32, f32)) -
 
 /// The app's icon in each size of its file, from which the system picks.
 #[cfg(not(target_os = "macos"))]
-fn icon(_: &GaugeRenderer, _: &[Gauge], _: Form) -> Result<TrayIcon, TrayError> {
+fn icon(_: &GaugeRenderer, _: (&[Gauge], Form), _: bool) -> Result<TrayIcon, TrayError> {
     tray_images()
         .map(|(_, png)| TrayIcon::from_png(png))
         .reduce(|all, image| Ok(all?.with_representation(image?)))

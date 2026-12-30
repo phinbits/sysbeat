@@ -16,7 +16,7 @@ pub static INFO: Info = Info {
     ),
     graph: Graph::Level,
     // Too slow for a chart of a minute or less.
-    parts: &[Part::Label, Part::Value, Part::Bar],
+    parts: &[Part::Label, Part::Value, Part::Bar, Part::Pie],
     alert: Some(Alert {
         limits: &[10, 20, 30],
         below: true,

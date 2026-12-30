@@ -1,13 +1,16 @@
 //! The popup's pages of all profiles, and of one.
 
-use rune::tok::{radius, space};
-use rune::{El, col, el, row, spacer, text, text_input};
+use rune::tok::space;
+use rune::{El, col, el, row, text, text_input};
 
-use crate::controls::{Choices, ROW, Radio, button, choice_row, link_row, radio};
+use crate::controls::{
+    Choices, ROW, Radio, SEGMENT, button, field_box, link_row, named_row, radio, segments,
+};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::profiles::{Pick, Profile, When, Who};
 use crate::reorder::{self, Item};
 use crate::settings_page::{HINT, hint, notes};
+use crate::typed::{self, Field, OwnNumber};
 
 /// As wide as the handles of the rows that have one.
 const INDENT: f32 = 14.5;
@@ -112,18 +115,18 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
         ending_row(
             ("Reset to Normal", "Reset? Press again"),
             popup.confirming == Some(Ending::Reset),
-            (paint, move |popup| popup.end(id, Ending::Reset)),
+            (paint, move |popup: &mut Popup| popup.reset_profile(id)),
         )
     });
     page.child(name_row(popup, who, paint))
         .child(hint("Use it", paint))
-        .children(conditions(profile, paint))
+        .children(conditions(popup, profile, paint))
         .child(settings)
         .children(reset)
         .child(ending_row(
             ("Delete profile", "Delete? Press again"),
             popup.confirming == Some(Ending::Delete),
-            (paint, move |popup| popup.end(id, Ending::Delete)),
+            (paint, move |popup: &mut Popup| popup.delete_profile(id)),
         ))
         .children(notes([&popup.save_error], paint))
 }
@@ -133,6 +136,8 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
 pub enum Ending {
     Reset,
     Delete,
+    /// Of a plugin.
+    Remove,
 }
 
 fn ending_row(
@@ -155,24 +160,11 @@ fn name_row(popup: &Popup, who: Who, paint: Paint) -> El {
         .color(theme.text)
         .on_edit(|popup: &mut Popup| &mut popup.name)
         .on_input_change(move |popup: &mut Popup, _| popup.rename(who));
-    let field = row()
-        .w(170.0)
-        .h(22.0)
-        .px(space::S2)
-        .center_y()
-        .radius(radius::SM)
-        .fill(theme.control_track)
-        .child(field);
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text("Name").font(BODY).color(theme.text))
-        .child(spacer())
-        .child(field)
+    let field = field_box(field, paint).w(170.0);
+    named_row(text("Name").font(BODY).color(theme.text), field)
 }
 
-fn conditions(profile: &Profile, paint: Paint) -> Vec<El> {
+fn conditions(popup: &Popup, profile: &Profile, paint: Paint) -> Vec<El> {
     let (who, current) = (Some(profile.id), profile.when);
     let mut rows = Vec::new();
     for when in When::ALL {
@@ -187,15 +179,32 @@ fn conditions(profile: &Profile, paint: Paint) -> Vec<El> {
         let choice = radio(choice, paint, move |popup| popup.set_when(who, when));
         rows.push(row().w_full().h(ROW).child(choice));
         if let (true, When::BatteryBelow(level)) = (on, when) {
-            let levels = Choices {
-                label: "Below",
-                options: When::LEVELS.map(|l| (format!("{l}%"), l)).to_vec(),
-                selected: level,
-            };
-            rows.push(choice_row(levels, paint, move |popup, level| {
-                popup.set_when(who, When::BatteryBelow(level));
-            }));
+            rows.push(below_row(popup, (profile.id, level), paint));
         }
     }
     rows
+}
+
+/// The levels to choose from, and one of the user's own.
+fn below_row(popup: &Popup, (id, level): (u64, u8), paint: Paint) -> El {
+    let levels = Choices {
+        label: "Below",
+        options: When::LEVELS.map(|l| (format!("{l}%"), l)).to_vec(),
+        selected: level,
+    };
+    let offered = segments(levels, paint, move |popup, level| {
+        popup.set_when(Some(id), When::BatteryBelow(level));
+    });
+    let own = (!When::LEVELS.contains(&level)).then_some(level);
+    let other = OwnNumber {
+        field: Field::Below(id),
+        name: "Battery level, in percent",
+        unit: "%",
+        shown: own.map(|level| format!("{level}%")),
+        now: own.map(u64::from),
+        narrowest: SEGMENT,
+    };
+    let other = typed::own_number(popup, other, paint);
+    let name = text("Below").font(BODY).color(paint.theme.text);
+    named_row(name, offered.child(other))
 }

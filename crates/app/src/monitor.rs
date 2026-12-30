@@ -1,11 +1,12 @@
 //! What the sampler thread writes, and the popup reads and configures.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use sysbeat_core::{Gauge, History, Line, Look, Module, Reading};
+use sysbeat_core::{Gauge, Gauged, History, Line, Look, Module, Part, Reading};
 
 use crate::facts::{Facts, Watch};
 use crate::settings::{Choice, Settings};
@@ -31,6 +32,10 @@ pub struct State {
     pub data: HashMap<Module, Data>,
     /// Counts the changes the sampler thread should act on at once.
     pub requests: u64,
+    /// The last of them that the thread has acted on. `None` while it doesn't run.
+    pub answered: Option<u64>,
+    /// How long `take_away` waits for the thread.
+    pub patience: Duration,
     pub run: Run,
 }
 
@@ -72,6 +77,9 @@ impl Data {
 /// Shows the gauges, and returns whether anyone can see them.
 type ShowGauges = Box<dyn Fn(Vec<Gauge>, &Settings) -> bool + Send>;
 
+/// Told of a gauge past its limit, with its reading.
+pub type OnAlert = dyn Fn(Gauged, &Reading) + Send;
+
 /// What the sampler thread reports to.
 pub struct Listener {
     pub on_gauges: ShowGauges,
@@ -80,8 +88,8 @@ pub struct Listener {
     pub on_facts: Box<dyn Fn(Facts) + Send>,
     /// The open popup has something new to show.
     pub on_view: Box<dyn Fn() + Send>,
-    /// Gets a module past its limit, and its percentage.
-    pub on_alert: Box<dyn Fn(Module, f32) + Send>,
+    /// Gets a gauge past its limit, and its reading.
+    pub on_alert: Box<OnAlert>,
 }
 
 impl Monitor {
@@ -93,6 +101,8 @@ impl Monitor {
             facts: Default::default(),
             data: HashMap::new(),
             requests: 0,
+            answered: None,
+            patience: Duration::from_secs(2),
             run: Run::On,
         });
         Self(Arc::new(Shared {
@@ -101,6 +111,7 @@ impl Monitor {
         }))
     }
 
+    #[cfg(test)]
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
     }
@@ -156,21 +167,30 @@ impl Monitor {
         let state = self.lock();
         let unknown = Data::new(0);
         let shown = state.settings.modules.iter().filter(|c| c.has_gauge());
-        shown
-            .map(|choice| {
-                let data = state.data.get(&choice.module).unwrap_or(&unknown);
+        let gauges = shown.flat_map(|choice| {
+            let data = state.data.get(&choice.module).unwrap_or(&unknown);
+            let gauge = |slot| {
                 let look = Look {
-                    parts: choice.parts,
+                    style: choice.style(state.settings.style, slot),
                     toggles: choice.toggles,
-                    bars: state.settings.bars,
+                    label: choice.label(slot),
                 };
-                Gauge::new(choice.module, look, (&data.reading, &data.history))
-            })
-            .collect()
+                let history = if look.style.parts.has(Part::Chart) {
+                    choice.history(&data.history, slot)
+                } else {
+                    Cow::Borrowed(&unknown.history)
+                };
+                let reading = choice.reading(&data.reading, slot);
+                Gauge::new(choice.module, look, (&reading, &history))
+            };
+            choice.shown().map(gauge).collect::<Vec<_>>()
+        });
+        gauges.collect()
     }
 
     /// Samples until `stop`.
     pub fn start(self, listener: Listener) -> Result<(), Box<dyn Error>> {
+        self.answer(0);
         let worker = Worker::new(self, listener);
         std::thread::Builder::new()
             .name("sampler".into())
@@ -188,8 +208,26 @@ impl Monitor {
     }
 
     pub fn stopped(&self) {
-        self.lock().run = Run::Stopped;
+        let mut state = self.lock();
+        (state.run, state.answered) = (Run::Stopped, None);
         self.0.changed.notify_all();
+    }
+
+    /// The thread has done all that was asked of it up to `request`.
+    pub fn answer(&self, request: u64) {
+        self.lock().answered = Some(request);
+        self.0.changed.notify_all();
+    }
+
+    /// Takes modules away until the next `apply`, and waits until nothing of them runs any more.
+    /// Returns whether that is so.
+    pub fn take_away(&self, is_one: impl Fn(Module) -> bool) -> bool {
+        self.ask(|state| state.settings.modules.retain(|c| !is_one(c.module)));
+        let state = self.lock();
+        let (asked, patience) = (state.requests, state.patience);
+        let running = |state: &mut State| state.answered.is_some_and(|done| done < asked);
+        let waited = self.0.changed.wait_timeout_while(state, patience, running);
+        !waited.unwrap_or_else(PoisonError::into_inner).1.timed_out()
     }
 
     fn ask(&self, change: impl FnOnce(&mut State)) {
@@ -230,12 +268,34 @@ pub enum Need {
 impl Need {
     /// `seen` is whether anyone can see the gauges.
     pub fn of(choice: &Choice, view: View, seen: bool) -> Self {
-        let level = if choice.enabled && (choice.limit.is_some() || choice.gauge && seen) {
+        let alert = choice
+            .slots()
+            .any(|slot| !choice.faces[slot].alerts.is_empty());
+        let level = if choice.enabled && (alert || choice.has_gauge() && seen) {
             Self::Level
         } else {
             Self::while_away(choice)
         };
         level.max(Self::for_view(choice, view))
+    }
+
+    /// Of every module, in the order of `choices`, given what each needs by itself. A module that
+    /// is on is also read, with what the overview says, while one that uses it is needed. One that
+    /// is off stays off: turning it on is what lets its command run.
+    pub fn all(choices: &[Choice], own: impl Fn(&Choice) -> Self) -> Vec<Self> {
+        let own: Vec<Self> = choices.iter().map(own).collect();
+        let used = |key| {
+            let mut users = choices.iter().zip(&own);
+            users.any(|(user, need)| *need > Self::Nothing && user.module.uses.contains(&key))
+        };
+        let needs = choices.iter().zip(&own).map(|(choice, need)| {
+            if choice.enabled && used(choice.module.key) {
+                (*need).max(Self::Full)
+            } else {
+                *need
+            }
+        });
+        needs.collect()
     }
 
     pub fn while_away(choice: &Choice) -> Self {
@@ -257,6 +317,8 @@ impl Need {
 
 #[cfg(test)]
 mod tests {
+    use sysbeat_core::{BarInfo, Info};
+
     use super::*;
 
     #[test]
@@ -273,9 +335,9 @@ mod tests {
         assert_eq!(Need::of(&choice, other, false), Need::Nothing);
         choice.overview = false;
         assert_eq!(Need::of(&choice, View::Overview, false), Need::Nothing);
-        choice.limit = Some(90);
+        choice.faces[0].alerts.set(90, true);
         assert_eq!(Need::of(&choice, View::Nothing, false), Need::Level);
-        (choice.limit, choice.always) = (None, true);
+        (choice.faces[0].alerts, choice.always) = (Default::default(), true);
         assert_eq!(Need::of(&choice, View::Nothing, false), Need::Level);
         choice.enabled = false;
         for view in [View::Overview, View::Panel(Module::CPU)] {
@@ -296,9 +358,43 @@ mod tests {
         settings.set(Module::CPU, |c| c.enabled = false);
         assert_eq!(shown(&settings)[..2], [Module::NETWORK, Module::GPU]);
         for module in Module::BUILT_IN {
-            settings.set(module, |c| c.gauge = false);
+            settings.set(module, |c| c.faces[0].gauge = false);
         }
         assert_eq!(shown(&settings), []);
+    }
+
+    #[test]
+    fn the_chart_of_a_limit_is_of_that_limit() {
+        static LIMITS: Info = Info {
+            key: "plugin.x",
+            bars: &[BarInfo::new("a", "A"), BarInfo::new("b", "B")],
+            ..Info::PERCENT
+        };
+        let plugin = Module::new(&LIMITS);
+        let mut settings = Settings::new(&[plugin]);
+        settings.style.parts.set(Part::Chart, true);
+        let monitor = Monitor::new(settings.clone());
+        let mut data = Data::new(5);
+        for percent in [10.0, 90.0] {
+            data.reading = Reading {
+                bars: vec![Some(percent), Some(percent / 2.0)],
+                ..Reading::percent(Some(percent))
+            };
+            data.history.push(&data.reading);
+        }
+        let choice = settings.choice(plugin);
+        let expected = [0, 1].map(|slot| {
+            let own = choice.data(&data, slot);
+            let look = Look {
+                style: choice.style(settings.style, slot),
+                toggles: choice.toggles,
+                label: choice.label(slot),
+            };
+            Gauge::new(plugin, look, (&own.reading, &own.history))
+        });
+        monitor.lock().data.insert(plugin, data.clone());
+        assert_eq!(monitor.gauges(), expected);
+        assert_ne!(expected[0], expected[1]);
     }
 
     #[test]
@@ -309,7 +405,7 @@ mod tests {
         monitor.lock().data.insert(Module::CPU, data);
         let length = || monitor.lock().data[&Module::CPU].history.iter().len();
         let mut settings = monitor.settings();
-        settings.set(Module::GPU, |c| c.gauge = true);
+        settings.set(Module::GPU, |c| c.faces[0].gauge = true);
         monitor.apply(settings.clone());
         assert_eq!(length(), 1);
         settings.interval = Duration::from_secs(1);

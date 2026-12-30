@@ -1,14 +1,19 @@
 //! Profiles: named changes to the normal settings, each for when its condition holds.
 
-use rune::prefs::{Prefs, PrefsError};
+use rune::prefs::Prefs;
 use rune::rune_json::Value;
 use sysbeat_core::Module;
 
 use crate::facts::{Facts, Watch};
-use crate::saved::{Values, WIDGET, keep};
+use crate::saved::choice::enabled_key;
+use crate::saved::{Values, WIDGET};
 use crate::settings::Settings;
 
-const LIST: &str = "profiles";
+mod store;
+
+pub const LIST: &str = "profiles";
+/// What a profile changes, in its entry of the list.
+pub const CHANGES: &str = "changes";
 const PICK: &str = "profile";
 const NAME_LENGTH: usize = 24;
 
@@ -95,14 +100,14 @@ impl Profile {
         let percent = value.get("percent").and_then(Value::as_u64);
         let key = value.get("when")?.as_str()?;
         let when = When::ALL.into_iter().find(|w| w.key() == key)?;
-        let changes = value.get("changes")?.as_object()?.iter().cloned();
+        let changes = value.get(CHANGES)?.as_object()?.iter().cloned();
         Some(Self {
             id: value.get("id")?.as_u64()?,
             name: name.chars().take(NAME_LENGTH).collect(),
             when: match when {
                 When::BatteryBelow(default) => {
-                    let mut levels = When::LEVELS.into_iter();
-                    let level = levels.find(|l| Some(u64::from(*l)) == percent);
+                    let level = percent.and_then(|p| u8::try_from(p).ok());
+                    let level = level.filter(|level| (1..=99).contains(level));
                     When::BatteryBelow(level.unwrap_or(default))
                 }
                 when => when,
@@ -121,7 +126,7 @@ impl Profile {
             fields.push(("percent", percent.into()));
         }
         fields.push((
-            "changes",
+            CHANGES,
             Value::Object(self.changes.clone().into_iter().collect()),
         ));
         let fields = fields.into_iter().map(|(name, v)| (name.to_owned(), v));
@@ -145,46 +150,11 @@ pub struct Profiles {
     /// In the order they are tried.
     pub list: Vec<Profile>,
     pub pick: Pick,
+    /// What the file had before it was converted, until all of the conversion is saved.
+    unsaved: Option<Value>,
 }
 
 impl Profiles {
-    pub fn load(prefs: Prefs, modules: &[Module]) -> Self {
-        let saved: Vec<Value> = prefs.get(LIST).unwrap_or_default();
-        let mut list: Vec<Profile> = Vec::new();
-        for profile in saved.iter().filter_map(Profile::read) {
-            if list.iter().all(|p| p.id != profile.id) {
-                list.push(profile);
-            }
-        }
-        let pick = match prefs.get::<Value>(PICK) {
-            Some(value) if value.as_str() == Some("normal") => Pick::Always(None),
-            Some(value) => {
-                let known = |id: &u64| list.iter().any(|p| p.id == *id);
-                let id = value.as_u64().filter(known);
-                id.map_or(Pick::Automatic, |id| Pick::Always(Some(id)))
-            }
-            None => Pick::Automatic,
-        };
-        Self {
-            normal: Settings::load(&prefs, modules),
-            prefs,
-            list,
-            pick,
-        }
-    }
-
-    pub fn save(&mut self) -> Result<(), PrefsError> {
-        self.normal.save(&mut self.prefs)?;
-        let list = Value::Array(self.list.iter().map(Profile::write).collect());
-        keep(&mut self.prefs, (LIST, list), Value::Array(Vec::new()))?;
-        let pick = match self.pick {
-            Pick::Automatic => "automatic".into(),
-            Pick::Always(None) => "normal".into(),
-            Pick::Always(Some(id)) => id.into(),
-        };
-        keep(&mut self.prefs, (PICK, pick), "automatic".into())
-    }
-
     pub fn get(&self, who: Who) -> Option<&Profile> {
         self.list.iter().find(|p| Some(p.id) == who)
     }
@@ -248,6 +218,26 @@ impl Profiles {
         }
     }
 
+    /// Turns modules off in all of them, whatever was allowed. What a profile turned off stays so.
+    pub fn forbid(&mut self, is_one: impl Fn(Module) -> bool) {
+        for choice in &mut self.normal.modules {
+            if !is_one(choice.module) {
+                continue;
+            }
+            choice.enabled = false;
+            let name = enabled_key(choice.module);
+            for profile in &mut self.list {
+                if profile
+                    .changes
+                    .get(&name)
+                    .is_some_and(|v| v.as_str().is_some())
+                {
+                    profile.changes.remove(&name);
+                }
+            }
+        }
+    }
+
     pub fn reset(&mut self, who: Who) {
         if let Some(profile) = self.get_mut(who) {
             profile.changes.clear();
@@ -301,7 +291,13 @@ impl Profiles {
 mod tests {
     use std::time::Duration;
 
+    use sysbeat_core::AlertAt;
+
     use super::*;
+
+    fn at<const N: usize>(levels: [u8; N]) -> AlertAt {
+        levels.into_iter().collect()
+    }
 
     fn profiles() -> Profiles {
         Profiles::load(Prefs::memory(), &Module::BUILT_IN)
@@ -356,16 +352,19 @@ mod tests {
         assert_eq!(profiles.get(who).unwrap().len(), 2);
         assert_eq!(profiles.normal, Settings::new(&Module::BUILT_IN));
         profiles.change(None, |s| {
-            s.set(Module::CPU, |c| c.limit = Some(90));
+            s.set(Module::CPU, |c| c.faces[0].alerts.set(90, true));
             s.move_to(Module::DISK, Module::CPU);
         });
         let settings = profiles.settings(who);
         assert_eq!(settings.interval, seconds(5));
-        assert_eq!(settings.choice(Module::CPU).limit, Some(90));
+        assert_eq!(settings.choice(Module::CPU).faces[0].alerts, at([90]));
         assert_eq!(settings.modules[0].module, Module::DISK);
         assert!(!settings.choice(Module::GPU).enabled);
-        profiles.change(who, |s| s.set(Module::CPU, |c| c.limit = None));
-        assert_eq!(profiles.settings(who).choice(Module::CPU).limit, None);
+        profiles.change(who, |s| {
+            s.set(Module::CPU, |c| c.faces[0].alerts.set(90, false))
+        });
+        let cpu = profiles.settings(who).choice(Module::CPU);
+        assert_eq!(cpu.faces[0].alerts, at([]));
         profiles.change(who, |s| s.interval = seconds(2));
         assert_eq!(profiles.get(who).unwrap().len(), 2, "as the normal ones");
         profiles.reset(who);
@@ -376,7 +375,7 @@ mod tests {
     fn profiles_load_back() {
         let mut saved = profiles();
         let [first, second] = [(); 2].map(|()| Some(saved.add()));
-        saved.change(first, |s| s.set(Module::CPU, |c| c.gauge = false));
+        saved.change(first, |s| s.set(Module::CPU, |c| c.faces[0].gauge = false));
         saved.set_when(second, When::BatteryBelow(30));
         saved.rename(second, "  Nearly out, and with too long a name ");
         saved.pick = Pick::Always(second);
@@ -385,7 +384,7 @@ mod tests {
         let loaded = Profiles::load(saved.prefs, &Module::BUILT_IN);
         assert_eq!((&loaded.list, loaded.pick), (&list, pick));
         assert_eq!(loaded.name(second), "Nearly out, and with too");
-        assert!(!loaded.settings(first).choice(Module::CPU).gauge);
+        assert!(!loaded.settings(first).choice(Module::CPU).faces[0].gauge);
     }
 
     #[test]

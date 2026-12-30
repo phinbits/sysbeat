@@ -1,20 +1,31 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+mod alert_row;
 mod alerts;
-mod bars_page;
 mod catalog;
 mod chart;
+mod chips;
+mod color_row;
+mod consent_page;
 mod controls;
+mod default_style_page;
+mod downloads;
+mod faces;
 mod facts;
 #[cfg(not(target_os = "macos"))]
 mod ico;
 mod icons;
+mod limit_page;
 mod login;
+mod migrate;
 mod monitor;
 mod options_page;
+mod own_rows;
 mod panel;
 mod placement;
+mod plugin_page;
+mod plugins_page;
 mod popup;
 mod profiles;
 mod profiles_page;
@@ -24,14 +35,19 @@ mod scenes;
 mod settings;
 mod settings_page;
 mod stats;
+mod step_row;
+mod style_page;
+mod style_rows;
 mod surfaces;
 mod taskbar;
 mod top;
 mod tray;
+mod typed;
 mod widget;
 mod worker;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use rune::prefs::Prefs;
@@ -39,6 +55,7 @@ use rune::{
     AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, RunOptions, WindowOptions, WindowSpec,
 };
 use sysbeat_core::{Click, GaugeRenderer, ScreenRect};
+use sysbeat_plugins::{Plugin, check, usage};
 
 use facts::Facts;
 use monitor::{Listener, Monitor};
@@ -54,6 +71,9 @@ use widget::Widget;
 const APP_ID: &str = "dev.sysbeat.app";
 
 fn main() {
+    if let Some(code) = helper(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     rune::set_app_id(APP_ID);
     // Launching at login makes a second copy likely.
     if !rune::is_headless() && !rune::single_instance(APP_ID) {
@@ -68,6 +88,22 @@ fn main() {
     });
 }
 
+/// The modes that show nothing: how a bundled plugin's command measures, and how whoever writes a
+/// plugin tries it. Returns the exit code, or `None` to start the app.
+fn helper(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
+    let mode = args.next()?;
+    if mode == usage::MODE {
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        usage::run(&args);
+        return Some(0);
+    }
+    if mode == check::MODE {
+        let args: Vec<OsString> = args.collect();
+        return Some(i32::from(!check::run(&args)));
+    }
+    None
+}
+
 fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     // Debug builds can snapshot the popup alone, with Rune's `--snap`.
     let headless = rune::is_headless();
@@ -76,11 +112,14 @@ fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     } else {
         Prefs::open(APP_ID)
     };
-    let modules = catalog::find(&prefs).modules;
-    let profiles = Profiles::load(prefs, &modules);
+    if let Some(folder) = catalog::plugin_folder(&prefs) {
+        sysbeat_plugins::tidy(&folder);
+    }
+    let found = catalog::find(&prefs);
+    let profiles = Profiles::load(prefs, &found.modules);
     let active = profiles.active(Facts::read(profiles.watch()));
     let monitor = Monitor::new(profiles.settings(active));
-    let popup = popup_app(monitor.clone(), profiles);
+    let popup = popup_app(monitor.clone(), (profiles, found.plugins));
     let mut windows = Vec::new();
     if !headless {
         alerts::register(APP_ID);
@@ -113,7 +152,7 @@ fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     Ok(windows)
 }
 
-fn popup_app(monitor: Monitor, profiles: Profiles) -> App<Popup> {
+fn popup_app(monitor: Monitor, saved: (Profiles, Vec<Plugin>)) -> App<Popup> {
     let size = (popup::WIDTH, 480.0);
     let spec = AppSpec::<Popup> {
         // Rune's default minimum is wider than the popup.
@@ -126,7 +165,7 @@ fn popup_app(monitor: Monitor, profiles: Profiles) -> App<Popup> {
     };
     let app = App::new(spec);
     let handle = app.handle();
-    app.init(move || Popup::new(monitor, profiles, handle))
+    app.init(move || Popup::new(monitor, saved, handle))
         .windowless()
         .fit_content_height()
         // A small popup redrawn every few seconds: the GPU renderer tripled its memory on macOS.
@@ -227,4 +266,18 @@ fn open_popup(popup: &AppHandle<Popup>, page: Page, anchor: Option<ScreenRect>) 
             window.open();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_ends_without_starting_the_app() {
+        let run = |args: &[&str]| helper(args.iter().map(OsString::from));
+        assert_eq!(run(&["check", "/no/such/folder"]), Some(1));
+        assert_eq!(run(&["check"]), Some(1));
+        assert_eq!(run(&["--snap", "popup.png"]), None);
+        assert_eq!(run(&[]), None);
+    }
 }

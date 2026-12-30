@@ -1,10 +1,13 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, Theme, radius};
 use rune::{AppHandle, Color, Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col};
-use sysbeat_core::Module;
+use sysbeat_core::{Label, Module};
+use sysbeat_plugins::Plugin;
 
+use crate::downloads::{Downloader, Job, Note, downloader};
 use crate::facts::{Facts, Watch};
 use crate::login::{self, Login};
 use crate::monitor::{Data, Monitor, View};
@@ -12,7 +15,11 @@ use crate::profiles::{Pick, Profiles, When, Who};
 use crate::profiles_page::Ending;
 use crate::reorder::Lifted;
 use crate::settings::{Place, Settings};
-use crate::{bars_page, catalog, options_page, panel, profiles_page, settings_page, stats, top};
+use crate::typed::Field;
+use crate::{
+    consent_page, default_style_page, limit_page, options_page, panel, plugin_page, plugins_page,
+    profiles_page, settings_page, stats, style_page, top,
+};
 
 /// Rounded corners need a transparent window, and off macOS Rune draws those on the GPU only.
 pub const ROUNDED: bool = cfg!(target_os = "macos");
@@ -36,8 +43,18 @@ pub enum Page {
     Settings(Who),
     /// One module's settings.
     Options(Module, Who),
-    /// How the bars of all gauges look.
-    Bars(Who),
+    /// One bar of a plugin, which has a gauge of its own.
+    Limit(Module, usize, Who),
+    /// How one gauge looks.
+    Style(Module, usize, Who),
+    /// How all gauges look.
+    DefaultStyle(Who),
+    /// All plugins.
+    Plugins(Who),
+    /// All of one plugin, by its folder.
+    Plugin(&'static str, Who),
+    /// What a module of somebody else's would run, before it is turned on.
+    Consent(Module, Who),
     Profiles,
     Profile(u64),
 }
@@ -46,9 +63,38 @@ impl Page {
     /// The profile it is about.
     fn profile(self) -> Who {
         match self {
-            Self::Settings(who) | Self::Options(_, who) | Self::Bars(who) => who,
+            Self::Settings(who)
+            | Self::Options(_, who)
+            | Self::Limit(_, _, who)
+            | Self::Style(_, _, who)
+            | Self::DefaultStyle(who)
+            | Self::Plugins(who)
+            | Self::Plugin(_, who)
+            | Self::Consent(_, who) => who,
             Self::Profile(id) => Some(id),
             Self::Overview | Self::Module(_) | Self::Profiles => None,
+        }
+    }
+
+    /// The module it is about, and the slot of its gauge.
+    fn module(self) -> Option<(Module, usize)> {
+        match self {
+            Self::Module(module) | Self::Options(module, _) | Self::Consent(module, _) => {
+                Some((module, 0))
+            }
+            Self::Limit(module, slot, _) | Self::Style(module, slot, _) => Some((module, slot)),
+            _ => None,
+        }
+    }
+
+    fn with(self, module: Module, slot: usize) -> Self {
+        match self {
+            Self::Module(_) => Self::Module(module),
+            Self::Options(_, who) => Self::Options(module, who),
+            Self::Consent(_, who) => Self::Consent(module, who),
+            Self::Limit(_, _, who) => Self::Limit(module, slot, who),
+            Self::Style(_, _, who) => Self::Style(module, slot, who),
+            page => page,
         }
     }
 }
@@ -61,13 +107,28 @@ pub struct Popup {
     pub active: Who,
     /// The name being typed for a profile.
     pub name: TextEdit,
+    /// The label being typed for a module's gauge.
+    pub label: TextEdit,
     pub confirming: Option<Ending>,
+    /// The small number field that is open, if any, and what is typed into it.
+    pub typing: Option<Field>,
+    pub typed: TextEdit,
     /// The menu bar or taskbar has no room for the gauges.
     pub no_room: bool,
     pub login: Login,
     pub save_error: Option<String>,
     pub alert_note: Option<String>,
     pub plugin_note: Option<String>,
+    /// Those in the user's folder.
+    pub plugins: Vec<Plugin>,
+    /// Whether the field for a link is open, and what is typed into it.
+    pub linking: bool,
+    pub link: TextEdit,
+    /// The download that is going on.
+    pub job: Option<Job>,
+    /// What came of the last one.
+    pub note: Option<Note>,
+    pub downloader: Downloader,
     pub lifted: Option<Lifted>,
     pub handle: AppHandle<Popup>,
     page: Page,
@@ -77,7 +138,7 @@ pub struct Popup {
     data: HashMap<Module, Data>,
     /// Of any other.
     unknown: Data,
-    monitor: Monitor,
+    pub monitor: Monitor,
     /// What the profiles need to know, and what is known of it.
     facts: (Watch, Facts),
     closed_at: Option<Instant>,
@@ -91,21 +152,43 @@ pub struct Paint {
     pub accent: Color,
     /// Beside the accent, which is download.
     pub upload: Color,
+    pub dark: bool,
+}
+
+impl Paint {
+    /// A gauge's color as the popup's own.
+    pub fn color(self, color: sysbeat_core::Color) -> Color {
+        let [r, g, b] = color.rgb(self.dark);
+        Color::srgb(u32::from_be_bytes([0, r, g, b]))
+    }
 }
 
 impl Popup {
-    pub fn new(monitor: Monitor, profiles: Profiles, handle: AppHandle<Popup>) -> Self {
+    pub fn new(
+        monitor: Monitor,
+        (profiles, plugins): (Profiles, Vec<Plugin>),
+        handle: AppHandle<Popup>,
+    ) -> Self {
         let mut popup = Self {
             settings: profiles.normal.clone(),
             profiles,
             active: None,
             name: TextEdit::new(""),
+            label: TextEdit::new(""),
             confirming: None,
+            typing: None,
+            typed: TextEdit::new(""),
             no_room: false,
             login: Login::default(),
             save_error: None,
             alert_note: None,
             plugin_note: None,
+            plugins,
+            linking: false,
+            link: TextEdit::new(""),
+            job: None,
+            note: None,
+            downloader: downloader(handle.clone()),
             lifted: None,
             handle,
             page: Page::Overview,
@@ -160,6 +243,12 @@ impl Popup {
         self.data.get(&module).unwrap_or(&self.unknown)
     }
 
+    /// What is known of `module`, as the gauge it goes by has it.
+    pub fn shown(&self, module: Module) -> Cow<'_, Data> {
+        let (choice, data) = (self.settings.choice(module), self.data(module));
+        choice.data(data, choice.lead(&data.reading))
+    }
+
     pub fn page(&self) -> Page {
         self.page
     }
@@ -175,6 +264,9 @@ impl Popup {
         self.trail.clear();
         self.data.clear();
         self.enter(page);
+        // Only now, so that a note that came while it was closed outlives the page left behind.
+        self.closed_at = None;
+        self.look();
     }
 
     pub fn go(&mut self, page: Page) {
@@ -194,55 +286,69 @@ impl Popup {
     }
 
     fn enter(&mut self, page: Page) {
+        // For the page that is left.
+        self.take_typed();
+        self.drop_seen_note();
         self.page = page;
         self.lifted = None;
         self.confirming = None;
         self.alert_note = None;
-        self.monitor.look(match page {
-            Page::Overview => View::Overview,
-            Page::Module(module) => View::Panel(module),
-            _ => View::Nothing,
-        });
-        self.refresh();
+        self.look();
         match page {
             Page::Settings(_) => {
                 login::refresh(&mut self.login, &self.handle);
                 self.find_plugins();
             }
+            Page::Plugins(_) | Page::Plugin(..) => {
+                self.find_plugins();
+            }
             Page::Profile(id) => self.name = TextEdit::new(self.profiles.name(Some(id))),
+            Page::Options(module, _) => self.edit_label(module, 0),
+            Page::Limit(module, slot, _) => self.edit_label(module, slot),
             _ => {}
         }
     }
 
-    /// Plugins may have come, gone or changed since the last look.
-    fn find_plugins(&mut self) {
-        if catalog::plugin_folder(&self.profiles.prefs).is_none() {
+    /// Has the monitor read what the page shows. A download can change the page of a closed popup,
+    /// which nobody is looking at.
+    fn look(&mut self) {
+        if self.closed_at.is_some() {
             return;
         }
-        let found = catalog::find(&self.profiles.prefs);
-        self.plugin_note = found.problems.into_iter().next();
-        let known = &self.settings.modules;
-        let same = |m: &Module| known.iter().any(|c| c.module == *m);
-        if found.modules.len() != known.len() || !found.modules.iter().all(same) {
-            self.profiles.normal = Settings::load(&self.profiles.prefs, &found.modules);
-            self.apply();
+        self.monitor.look(match self.page {
+            Page::Overview => View::Overview,
+            Page::Module(module) => View::Panel(module),
+            _ => View::Nothing,
+        });
+        self.refresh();
+    }
+
+    fn edit_label(&mut self, module: Module, slot: usize) {
+        let label = self.edited().choice(module).faces[slot].label;
+        self.label = TextEdit::new(label.text());
+    }
+
+    /// The note goes with the page it was read on. One that came to a closed popup wasn't read.
+    fn drop_seen_note(&mut self) {
+        if self.closed_at.is_none() && self.shows_note() {
+            self.note = None;
         }
     }
 
-    pub fn open_plugins(&mut self) {
-        let Some(folder) = catalog::plugin_folder(&self.profiles.prefs) else {
-            return;
-        };
-        let made = std::fs::create_dir_all(&folder).map_err(|e| e.to_string());
-        let opened = made.and_then(|()| rune::open_path(&folder).map_err(|e| e.to_string()));
-        self.plugin_note = opened.err().map(|e| format!("Can't open the folder: {e}"));
+    /// Whether the page is where the note about a download stands.
+    fn shows_note(&self) -> bool {
+        match (&self.note, self.page) {
+            (Some((None, _)), Page::Plugins(_)) => true,
+            (Some((Some(about), _)), Page::Plugin(id, _)) => *about == id,
+            _ => false,
+        }
     }
 
     /// Whose settings the page shows. Those in use, on a page that isn't about settings.
     pub fn who(&self) -> Who {
         match self.page {
-            Page::Settings(who) | Page::Options(_, who) | Page::Bars(who) => who,
-            _ => self.active,
+            Page::Overview | Page::Module(_) | Page::Profiles | Page::Profile(_) => self.active,
+            page => page.profile(),
         }
     }
 
@@ -291,22 +397,33 @@ impl Popup {
         self.save();
     }
 
-    /// The first press only asks for a second.
-    pub fn end(&mut self, id: u64, ending: Ending) {
-        if self.confirming != Some(ending) {
-            self.confirming = Some(ending);
-            return;
+    /// Takes the label typed so far.
+    pub fn relabel(&mut self, module: Module, slot: usize) {
+        let label = Label::new(&self.label.text);
+        self.change(|settings| settings.set(module, |c| c.faces[slot].label = label));
+    }
+
+    /// The first press only asks for a second. Returns whether this is that.
+    pub fn confirmed(&mut self, ending: Ending) -> bool {
+        let again = self.confirming == Some(ending);
+        self.confirming = (!again).then_some(ending);
+        again
+    }
+
+    pub fn reset_profile(&mut self, id: u64) {
+        if self.confirmed(Ending::Reset) {
+            self.profiles.reset(Some(id));
+            self.save();
         }
-        self.confirming = None;
-        match ending {
-            Ending::Reset => self.profiles.reset(Some(id)),
-            Ending::Delete => {
-                self.profiles.remove(Some(id));
-                self.trail.retain(|page| page.profile() != Some(id));
-                self.back();
-            }
+    }
+
+    pub fn delete_profile(&mut self, id: u64) {
+        if self.confirmed(Ending::Delete) {
+            self.profiles.remove(Some(id));
+            self.trail.retain(|page| page.profile() != Some(id));
+            self.back();
+            self.save();
         }
-        self.save();
     }
 
     /// What the conditions of profiles depend on has changed.
@@ -315,14 +432,14 @@ impl Popup {
         self.apply();
     }
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let saved = self.profiles.save();
         self.save_error = saved.err().map(|e| format!("Not saved: {e}"));
         self.apply();
     }
 
     /// Puts the settings of the active profile to use.
-    fn apply(&mut self) {
+    pub fn apply(&mut self) {
         let watch = self.profiles.watch();
         if watch != self.facts.0 {
             self.facts = (watch, Facts::read(watch));
@@ -330,7 +447,7 @@ impl Popup {
         self.monitor.watch(self.facts);
         self.active = self.profiles.active(self.facts.1);
         let settings = self.profiles.settings(self.active);
-        if settings != self.settings || settings != self.monitor.settings() {
+        if settings != self.settings || settings != self.monitor.lock().settings {
             self.settings = settings;
             self.monitor.apply(self.settings.clone());
         }
@@ -357,6 +474,8 @@ impl Popup {
 
     /// Nobody is looking any more.
     pub fn closed(&mut self) {
+        self.take_typed();
+        self.drop_seen_note();
         self.monitor.look(View::Nothing);
         self.lifted = None;
         self.closed_at = Some(Instant::now());
@@ -373,7 +492,12 @@ impl Popup {
             Page::Module(module) => panel::height(self, module),
             Page::Settings(_) => settings_page::height(self),
             Page::Options(module, _) => options_page::height(module),
-            Page::Bars(_) => bars_page::height(self),
+            Page::Limit(module, _, _) => limit_page::height(module),
+            Page::Style(module, slot, _) => style_page::height(self, (module, slot)),
+            Page::DefaultStyle(_) => default_style_page::height(self),
+            Page::Plugins(_) => plugins_page::height(self),
+            Page::Plugin(id, _) => plugin_page::height(self, id),
+            Page::Consent(module, _) => consent_page::height(self, module),
             Page::Profiles => profiles_page::list_height(self),
             Page::Profile(id) => profiles_page::height(self, id),
         };
@@ -414,13 +538,19 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         theme,
         accent: tok::accent(0, dark),
         upload: tok::accent(2, dark),
+        dark,
     };
     let page = match popup.page {
         Page::Overview => stats::page(popup, paint),
         Page::Module(module) => panel::view(popup, module, paint),
         Page::Settings(_) => settings_page::view(popup, paint),
         Page::Options(module, _) => options_page::view(popup, module, paint),
-        Page::Bars(_) => bars_page::view(popup, paint),
+        Page::Limit(module, slot, _) => limit_page::view(popup, (module, slot), paint),
+        Page::Style(module, slot, _) => style_page::view(popup, (module, slot), paint),
+        Page::DefaultStyle(_) => default_style_page::view(popup, paint),
+        Page::Plugins(_) => plugins_page::view(popup, paint),
+        Page::Plugin(id, _) => plugin_page::view(popup, id, paint),
+        Page::Consent(module, _) => consent_page::view(popup, module, paint),
         Page::Profiles => profiles_page::list(popup, paint),
         Page::Profile(id) => profiles_page::one(popup, id, paint),
     };
@@ -436,5 +566,6 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         .child(col().key("page").w_full().child(page))
 }
 
+mod found;
 #[cfg(test)]
 mod tests;
