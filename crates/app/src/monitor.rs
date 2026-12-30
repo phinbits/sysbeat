@@ -244,7 +244,7 @@ impl Need {
     pub fn of(choice: &Choice, view: View, seen: bool) -> Self {
         let alert = choice
             .slots()
-            .any(|slot| choice.faces[slot].limit.is_some());
+            .any(|slot| !choice.faces[slot].alerts.is_empty());
         let level = if choice.enabled && (alert || choice.has_gauge() && seen) {
             Self::Level
         } else {
@@ -309,9 +309,9 @@ mod tests {
         assert_eq!(Need::of(&choice, other, false), Need::Nothing);
         choice.overview = false;
         assert_eq!(Need::of(&choice, View::Overview, false), Need::Nothing);
-        choice.faces[0].limit = Some(90);
+        choice.faces[0].alerts.set(90, true);
         assert_eq!(Need::of(&choice, View::Nothing, false), Need::Level);
-        (choice.faces[0].limit, choice.always) = (None, true);
+        (choice.faces[0].alerts, choice.always) = (Default::default(), true);
         assert_eq!(Need::of(&choice, View::Nothing, false), Need::Level);
         choice.enabled = false;
         for view in [View::Overview, View::Panel(Module::CPU)] {

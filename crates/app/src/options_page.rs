@@ -4,12 +4,13 @@ use rune::tok::space;
 use rune::{El, TextStyle, col, row, spacer, text};
 use sysbeat_core::{Module, Part, Place};
 
+use crate::alert_row::alert_row;
 use crate::chips::{Chip, chip_row, chip_rows, wrapped_chips};
 use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch_row};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::settings::Choice;
 use crate::settings_page::{HINT, hint, notes};
-use crate::{alerts, limit_page, own_rows};
+use crate::{limit_page, own_rows};
 
 /// A switch of every module: its label, whether it is on, and how to change it.
 type Common = (&'static str, fn(&Choice) -> bool, fn(&mut Choice));
@@ -88,7 +89,7 @@ pub fn view(popup: &Popup, module: Module, paint: Paint) -> El {
         .children(shown_command(module).map(|command| command_row(command, paint)))
         .children(gauge_rows(popup, &choice, paint))
         .children(own_rows::option_rows(&choice, paint))
-        .children(own_rows::check_row(&choice, paint))
+        .children(own_rows::check_row(popup, &choice, paint))
         .child(common(OVERVIEW))
         .child(common(PANEL))
         .children(panel)
@@ -112,7 +113,7 @@ fn gauge_rows(popup: &Popup, choice: &Choice, paint: Paint) -> Vec<El> {
         .chain(label)
         .chain(wrapped_chips("Gauge", toggles, paint))
         .chain([style_row(choice, 0, paint)])
-        .chain(alert_row(choice, 0, paint))
+        .chain(alert_row(popup, (choice, 0), paint))
         .collect()
 }
 
@@ -149,7 +150,7 @@ fn toggle_chips(choice: &Choice, place: Place) -> impl Iterator<Item = Chip> {
         .map(move |(i, toggle)| {
             let on = toggles.has(i);
             Chip {
-                label: toggle.name,
+                label: toggle.name.to_owned(),
                 on,
                 press: Box::new(move |popup| {
                     popup.change(|settings| settings.set(module, |c| c.toggles.set(i, !on)));
@@ -171,27 +172,6 @@ fn reading_row(choice: Choice, paint: Paint) -> El {
     choice_row(reading, paint, move |popup, always| {
         popup.change(|settings| settings.set(module, |c| c.always = always));
     })
-}
-
-pub fn alert_row(choice: &Choice, slot: usize, paint: Paint) -> Option<El> {
-    let module = choice.module;
-    let limits = module.alert.as_ref()?.limits.iter();
-    let limits = limits.map(|limit| (format!("{limit}%"), Some(*limit)));
-    let alert = Choices {
-        label: "Alert at",
-        options: [("Off".to_owned(), None)]
-            .into_iter()
-            .chain(limits)
-            .collect(),
-        selected: choice.faces[slot].limit,
-    };
-    Some(choice_row(alert, paint, move |popup, limit| {
-        popup.change(|settings| settings.set(module, |c| c.faces[slot].limit = limit));
-        popup.alert_note = None;
-        if limit.is_some() {
-            alerts::ask(&popup.handle);
-        }
-    }))
 }
 
 /// For another account or interval.

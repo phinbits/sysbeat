@@ -272,16 +272,15 @@ impl Worker {
             for choice in round.settings.modules.iter().filter(|c| c.enabled) {
                 let module = choice.module;
                 let data = state.data.get(&module).filter(|_| needed(module));
+                // Also those without a level on, so that what was told isn't forgotten.
                 for slot in choice.slots() {
-                    let Some(limit) = choice.faces[slot].limit else {
-                        continue;
-                    };
+                    let at = choice.faces[slot].alerts;
                     let reading = data.map(|d| choice.reading(&d.reading, slot));
-                    current.push(((module, slot), limit, reading));
+                    current.push(((module, slot), at, reading));
                 }
             }
             let readings = current.iter();
-            let readings = readings.map(|(gauge, limit, r)| (*gauge, *limit, r.as_deref()));
+            let readings = readings.map(|(gauge, at, r)| (*gauge, *at, r.as_deref()));
             let due = self.alerts.check(readings, round.now);
             let read = |gauge: Gauged| {
                 let mut current = current.iter();

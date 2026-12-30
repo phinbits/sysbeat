@@ -1,7 +1,7 @@
 //! A command that is stopped together with whatever it started.
 
 use std::io;
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 
 /// Without it, a console window would show for a moment.
 #[cfg(windows)]
@@ -26,13 +26,22 @@ impl Process {
         })
     }
 
+    /// The same, and a signal that [`stop_on_signals`] catches stops it too. One command at a time.
+    pub fn start_watched(command: &mut Command) -> io::Result<Self> {
+        signals::starting();
+        let started = Self::start(command);
+        signals::started(started.as_ref().ok().and_then(Self::group));
+        started
+    }
+
     pub fn stop(&mut self) {
-        let Ok(group) = libc::pid_t::try_from(self.child.id()) else {
-            return;
-        };
-        // SAFETY: takes plain numbers. The child leads its group and wasn't collected yet, so its
-        // id can't have gone to another process.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+        if let Some(group) = self.group() {
+            signals::kill(group);
+        }
+    }
+
+    fn group(&self) -> Option<libc::pid_t> {
+        libc::pid_t::try_from(self.child.id()).ok()
     }
 
     /// Collects the command if it has ended, and stops what it left behind.
@@ -41,6 +50,10 @@ impl Process {
             return Ok(None);
         }
         self.stop();
+        // Collecting it gives up its id.
+        if let Some(group) = self.group() {
+            signals::release(group);
+        }
         self.child.try_wait()
     }
 
@@ -74,6 +87,11 @@ impl Process {
         Ok(Self { child, job })
     }
 
+    /// The job ends with this app in any way, so a signal needs nothing more.
+    pub fn start_watched(command: &mut Command) -> io::Result<Self> {
+        Self::start(command)
+    }
+
     pub fn stop(&mut self) {
         self.job.stop();
     }
@@ -95,6 +113,97 @@ impl Process {
 
     pub fn output(&mut self) -> Option<ChildStdout> {
         self.child.stdout.take()
+    }
+
+    /// Only for a command that was given a pipe for it.
+    pub fn errors(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+}
+
+#[cfg(unix)]
+pub use signals::stop_on_signals;
+
+/// A process group outlives whoever started it, so a signal that would end this process has to stop
+/// the watched command first.
+#[cfg(unix)]
+mod signals {
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+
+    /// A watched command's group if above 0. A signal that arrives while one starts is kept as its
+    /// negated exit code, which is below all of these.
+    static WATCHED: AtomicI32 = AtomicI32::new(NONE);
+    const NONE: i32 = 0;
+    const STARTING: i32 = -1;
+    /// The handler has the group, and ends the process.
+    const CLAIMED: i32 = -2;
+
+    /// Has SIGINT, SIGTERM and SIGHUP stop the watched command and end this process. For a mode
+    /// that runs nothing else: the app keeps what these signals do.
+    pub fn stop_on_signals() {
+        let handler = end as extern "C" fn(libc::c_int);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: the handler only uses an atomic, `kill`, `pause` and `_exit`, which are
+            // safe in a signal handler. A command starts with the default for a caught signal.
+            unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+        }
+    }
+
+    extern "C" fn end(signal: libc::c_int) {
+        let code = 128 + signal;
+        let mut now = WATCHED.load(SeqCst);
+        loop {
+            let next = match now {
+                NONE => exit(code),
+                STARTING => -code,
+                1.. => CLAIMED,
+                _ => return,
+            };
+            match WATCHED.compare_exchange(now, next, SeqCst, SeqCst) {
+                Ok(group) if next == CLAIMED => {
+                    kill(group);
+                    exit(code);
+                }
+                Ok(_) => return,
+                Err(changed) => now = changed,
+            }
+        }
+    }
+
+    pub fn starting() {
+        WATCHED.store(STARTING, SeqCst);
+    }
+
+    /// `group` is `None` if the command didn't start.
+    pub fn started(group: Option<libc::pid_t>) {
+        let before = WATCHED.swap(group.unwrap_or(NONE), SeqCst);
+        if before < CLAIMED {
+            if let Some(group) = group {
+                kill(group);
+            }
+            exit(-before);
+        }
+    }
+
+    /// Before the leader of `group` is collected. Waits for the end if the handler has it.
+    pub fn release(group: libc::pid_t) {
+        if WATCHED.compare_exchange(group, NONE, SeqCst, SeqCst) == Err(CLAIMED) {
+            loop {
+                // SAFETY: takes nothing, and only waits for a signal.
+                unsafe { libc::pause() };
+            }
+        }
+    }
+
+    /// Only for a group whose leader wasn't collected, so that its id can't have gone to another.
+    pub fn kill(group: libc::pid_t) {
+        // SAFETY: takes plain numbers.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+
+    fn exit(code: i32) -> ! {
+        // SAFETY: takes a plain number. It runs nothing more of this process.
+        unsafe { libc::_exit(code) }
     }
 }
 

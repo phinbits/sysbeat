@@ -1,15 +1,18 @@
 //! The gauges of a module: one, or one for each bar a plugin reports.
 
 use std::borrow::Cow;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use sysbeat_core::{History, Label, Module, Own, Part, Parts, Reading, Style, shows_something};
+use sysbeat_core::{
+    AlertAt, History, Label, Module, Own, Part, Parts, Reading, Style, shows_something,
+};
 
 use crate::monitor::Data;
 use crate::settings::{Choice, Settings};
 
 /// A day, the longest a command waits.
-const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+pub const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the user chose for one gauge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,8 +22,8 @@ pub struct Face {
     /// Its label, if not the usual one.
     pub label: Label,
     pub own: Own,
-    /// The percentage to alert at.
-    pub limit: Option<u8>,
+    /// The percentages to alert at.
+    pub alerts: AlertAt,
 }
 
 impl Face {
@@ -29,7 +32,7 @@ impl Face {
             gauge,
             label: Label::default(),
             own: Own::default(),
-            limit: None,
+            alerts: AlertAt::default(),
         }
     }
 }
@@ -118,13 +121,28 @@ impl Choice {
         }
     }
 
-    /// How often the command can run: as often as the plugin says, or less, at most once a day.
+    /// The least and the most time there can be between two runs of the command, the most being a
+    /// day.
+    pub fn every_range(&self) -> Option<RangeInclusive<Duration>> {
+        let usual = self.module.every?;
+        let shortest = Some(self.module.shortest).filter(|s| !s.is_zero());
+        Some(shortest.unwrap_or(usual).min(usual)..=LONGEST.max(usual))
+    }
+
+    /// Those offered: the shortest where the usual is longer, the usual and some times that.
     pub fn intervals(&self) -> Vec<Duration> {
-        let Some(own) = self.module.every else {
+        let (Some(usual), Some(range)) = (self.module.every, self.every_range()) else {
             return Vec::new();
         };
-        let all = [1, 2, 4].into_iter().map(|times| own * times);
-        all.filter(|every| *every <= LONGEST.max(own)).collect()
+        let shortest = *range.start();
+        let all = if shortest < usual {
+            [shortest, usual, usual * 2, usual * 4]
+        } else {
+            [usual, usual * 2, usual * 4, usual * 8]
+        };
+        all.into_iter()
+            .filter(|every| range.contains(every))
+            .collect()
     }
 }
 

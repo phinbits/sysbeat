@@ -108,8 +108,10 @@ pub struct Info {
     pub colors: Coloring,
     /// Reading it more often than this shows nothing new.
     pub pace: Duration,
-    /// How often a plugin's command runs, which the user can make less often.
+    /// How often a plugin's command runs, unless the user chooses otherwise.
     pub every: Option<Duration>,
+    /// How often the user can make it run at the most. Zero is no more often than `every`.
+    pub shortest: Duration,
     /// The panel's lines before anything is read, so that it opens at its full height.
     pub outline: fn(Flags) -> Vec<Line>,
     /// Whether it is on until the user decides.
@@ -118,7 +120,7 @@ pub struct Info {
     pub uses: &'static [&'static str],
     /// What an outside plugin runs.
     pub command: Option<&'static str>,
-    /// The name of a plugin that comes with the app, which the user can copy to change.
+    /// The name of a plugin that comes with the app, which the user can base an own one on.
     pub customize: Option<&'static str>,
     pub start: &'static (dyn Fn() -> io::Result<Box<dyn Meter>> + Sync),
 }
@@ -143,6 +145,7 @@ impl Info {
         colors: Coloring::Plain,
         pace: Duration::ZERO,
         every: None,
+        shortest: Duration::ZERO,
         outline: |_| Vec::new(),
         enabled: true,
         uses: &[],

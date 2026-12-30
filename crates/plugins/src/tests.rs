@@ -154,9 +154,22 @@ fn the_app_s_usage_is_not_asked_too_often() {
         let json = format!(r#"{{"name": "A", "command": {command}, "interval": 1}}"#);
         parse(&json).unwrap().interval.as_secs()
     };
-    assert_eq!(every(r#"["sysbeat", "usage", "claude"]"#), 900);
+    assert_eq!(every(r#"["sysbeat", "usage", "claude"]"#), 300);
     assert_eq!(every(r#"["sysbeat", "usage", "codex", "x"]"#), 300);
     assert_eq!(every(r#"["./usage.sh"]"#), 1);
+}
+
+#[test]
+fn a_module_says_how_often_it_can_run_at_the_most() {
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    let of = |command: &str| {
+        let json = format!(r#"{{"name": "A", "command": {command}, "interval": 900}}"#);
+        let info = parse(&json).unwrap().describe();
+        (info.every, info.shortest)
+    };
+    let claude = of(r#"["sysbeat", "usage", "claude"]"#);
+    assert_eq!(claude, (Some(minutes(15)), minutes(5)));
+    assert_eq!(of(r#"["./usage.sh"]"#), (Some(minutes(15)), minutes(15)));
 }
 
 #[test]

@@ -3,11 +3,12 @@
 use rune::tok::{radius, space};
 use rune::{El, col, el, row, spacer, text, text_input};
 
-use crate::controls::{Choices, ROW, Radio, button, choice_row, link_row, radio};
+use crate::controls::{Choices, ROW, Radio, button, link_row, radio, segment, segments};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::profiles::{Pick, Profile, When, Who};
 use crate::reorder::{self, Item};
 use crate::settings_page::{HINT, hint, notes};
+use crate::typed::{self, Field};
 
 /// As wide as the handles of the rows that have one.
 const INDENT: f32 = 14.5;
@@ -117,7 +118,7 @@ pub fn one(popup: &Popup, id: u64, paint: Paint) -> El {
     });
     page.child(name_row(popup, who, paint))
         .child(hint("Use it", paint))
-        .children(conditions(profile, paint))
+        .children(conditions(popup, profile, paint))
         .child(settings)
         .children(reset)
         .child(ending_row(
@@ -172,7 +173,7 @@ fn name_row(popup: &Popup, who: Who, paint: Paint) -> El {
         .child(field)
 }
 
-fn conditions(profile: &Profile, paint: Paint) -> Vec<El> {
+fn conditions(popup: &Popup, profile: &Profile, paint: Paint) -> Vec<El> {
     let (who, current) = (Some(profile.id), profile.when);
     let mut rows = Vec::new();
     for when in When::ALL {
@@ -187,15 +188,35 @@ fn conditions(profile: &Profile, paint: Paint) -> Vec<El> {
         let choice = radio(choice, paint, move |popup| popup.set_when(who, when));
         rows.push(row().w_full().h(ROW).child(choice));
         if let (true, When::BatteryBelow(level)) = (on, when) {
-            let levels = Choices {
-                label: "Below",
-                options: When::LEVELS.map(|l| (format!("{l}%"), l)).to_vec(),
-                selected: level,
-            };
-            rows.push(choice_row(levels, paint, move |popup, level| {
-                popup.set_when(who, When::BatteryBelow(level));
-            }));
+            rows.push(below_row(popup, (profile.id, level), paint));
         }
     }
     rows
+}
+
+/// The levels to choose from, and one of the user's own.
+fn below_row(popup: &Popup, (id, level): (u64, u8), paint: Paint) -> El {
+    let levels = Choices {
+        label: "Below",
+        options: When::LEVELS.map(|l| (format!("{l}%"), l)).to_vec(),
+        selected: level,
+    };
+    let offered = segments(levels, paint, move |popup, level| {
+        popup.set_when(Some(id), When::BatteryBelow(level));
+    });
+    let own = (!When::LEVELS.contains(&level)).then_some(level);
+    let field = Field::Below(id);
+    let shown = own.map_or_else(|| "Other".to_owned(), |level| format!("{level}%"));
+    let other = segment(shown, own.is_some(), paint)
+        .on_press(move |popup: &mut Popup| popup.type_into(field, own.map(u64::from)));
+    let name = "Battery level, in percent";
+    let other = typed::or_field(popup, (field, name, "%"), paint, other);
+    row()
+        .w_full()
+        .h(ROW)
+        .gap(space::S2)
+        .center_y()
+        .child(text("Below").font(BODY).color(paint.theme.text))
+        .child(spacer())
+        .child(offered.child(other))
 }

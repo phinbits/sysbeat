@@ -12,10 +12,11 @@ use crate::monitor::Data;
 use crate::popup::{Page, Popup};
 use crate::profiles::When;
 use crate::settings::Settings;
+use crate::typed::Field;
 
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 41] = [
+pub const ALL: [Scene; 49] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -208,7 +209,60 @@ pub const ALL: [Scene; 41] = [
         popup.show(Page::Module(USAGE));
         popup.fill(USAGE, usage_data());
     }),
+    ("alert-own", |popup| {
+        alerts(popup, &[85]);
+    }),
+    // As many chips as there can be, with the widest numbers.
+    ("alerts-two-own", |popup| {
+        alerts(popup, &[10, 80, 99]);
+    }),
+    ("alert-field", |popup| {
+        alerts(popup, &[90]);
+        popup.type_into(Field::Level(Module::CPU, 0), None);
+    }),
+    ("step-field", |popup| {
+        popup.show(Page::Style(Module::BATTERY, 0, None));
+        let target = Target::Gauge(Module::BATTERY, 0);
+        popup.restyle(target, |style| {
+            style.color = Coloring::Levels(Levels::preset(true));
+        });
+        popup.type_into(Field::Step(target, 1), Some(20));
+    }),
+    ("profile-typed", |popup| {
+        add_profiles(popup);
+        popup.set_when(Some(1), When::BatteryBelow(99));
+        popup.show(Page::Profile(1));
+    }),
+    ("profile-field", |popup| {
+        add_profiles(popup);
+        popup.show(Page::Profile(1));
+        popup.type_into(Field::Below(1), None);
+    }),
+    // The widest a typed time can be.
+    ("check-typed", |popup| {
+        add_usage(popup);
+        change(popup, |settings| {
+            settings.set(USAGE, |c| c.every = Some(Duration::from_secs(1439 * 60)));
+        });
+        popup.show(Page::Options(USAGE, None));
+    }),
+    ("check-field", |popup| {
+        add_usage(popup);
+        popup.show(Page::Options(USAGE, None));
+        popup.type_into(Field::Every(USAGE), None);
+    }),
 ];
+
+/// The CPU's page with these levels on.
+fn alerts(popup: &mut Popup, levels: &[u8]) {
+    popup.show(Page::Options(Module::CPU, None));
+    popup.change(|settings| {
+        settings.set(Module::CPU, |c| c.faces[0].alerts.set(90, true));
+    });
+    for level in levels {
+        crate::alert_row::add_level(popup, (Module::CPU, 0), u64::from(*level));
+    }
+}
 
 const LENGTH: usize = 61;
 const ORANGE: Color = Color::Named(Swatch::Orange);
@@ -242,6 +296,7 @@ static USAGE_INFO: Info = Info {
     command: Some("sysbeat usage claude"),
     customize: Some("claude"),
     every: Some(Duration::from_secs(900)),
+    shortest: Duration::from_secs(300),
     alert: alert(),
     bars: &[
         BarInfo {

@@ -46,7 +46,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
         .child(hint("Parts, from left to right", paint))
         .children(style_rows::part_rows(popup, (&settings, target), paint))
         .child(style_rows::label_row(target, (bars.label, false), paint))
-        .children(color_row::rows(target, (style.color, false), paint))
+        .children(color_row::rows(popup, target, (style.color, false), paint))
         .child(style_rows::width_row(target, (bars.width, false), paint))
         .child(style_rows::corners_row(
             target,
@@ -67,7 +67,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
 fn looks(settings: &Settings, paint: Paint) -> El {
     let current = Preset::of(&settings.style);
     let chips = Preset::ALL.map(|preset| Chip {
-        label: preset.name(),
+        label: preset.name().to_owned(),
         on: current == Some(preset),
         press: Box::new(move |popup| {
             popup.restyle(Target::Default, |style| preset.apply(style));

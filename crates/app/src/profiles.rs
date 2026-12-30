@@ -104,8 +104,8 @@ impl Profile {
             name: name.chars().take(NAME_LENGTH).collect(),
             when: match when {
                 When::BatteryBelow(default) => {
-                    let mut levels = When::LEVELS.into_iter();
-                    let level = levels.find(|l| Some(u64::from(*l)) == percent);
+                    let level = percent.and_then(|p| u8::try_from(p).ok());
+                    let level = level.filter(|level| (1..=99).contains(level));
                     When::BatteryBelow(level.unwrap_or(default))
                 }
                 when => when,
@@ -269,9 +269,13 @@ impl Profiles {
 mod tests {
     use std::time::Duration;
 
-    use sysbeat_core::Module;
+    use sysbeat_core::{AlertAt, Module};
 
     use super::*;
+
+    fn at<const N: usize>(levels: [u8; N]) -> AlertAt {
+        levels.into_iter().collect()
+    }
 
     fn profiles() -> Profiles {
         Profiles::load(Prefs::memory(), &Module::BUILT_IN)
@@ -326,17 +330,19 @@ mod tests {
         assert_eq!(profiles.get(who).unwrap().len(), 2);
         assert_eq!(profiles.normal, Settings::new(&Module::BUILT_IN));
         profiles.change(None, |s| {
-            s.set(Module::CPU, |c| c.faces[0].limit = Some(90));
+            s.set(Module::CPU, |c| c.faces[0].alerts.set(90, true));
             s.move_to(Module::DISK, Module::CPU);
         });
         let settings = profiles.settings(who);
         assert_eq!(settings.interval, seconds(5));
-        assert_eq!(settings.choice(Module::CPU).faces[0].limit, Some(90));
+        assert_eq!(settings.choice(Module::CPU).faces[0].alerts, at([90]));
         assert_eq!(settings.modules[0].module, Module::DISK);
         assert!(!settings.choice(Module::GPU).enabled);
-        profiles.change(who, |s| s.set(Module::CPU, |c| c.faces[0].limit = None));
+        profiles.change(who, |s| {
+            s.set(Module::CPU, |c| c.faces[0].alerts.set(90, false))
+        });
         let cpu = profiles.settings(who).choice(Module::CPU);
-        assert_eq!(cpu.faces[0].limit, None);
+        assert_eq!(cpu.faces[0].alerts, at([]));
         profiles.change(who, |s| s.interval = seconds(2));
         assert_eq!(profiles.get(who).unwrap().len(), 2, "as the normal ones");
         profiles.reset(who);

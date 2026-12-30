@@ -101,8 +101,15 @@ fn a_command_runs_as_often_as_it_says_or_less_up_to_a_day() {
     };
     assert_eq!(
         settings().choice(PLUGIN).intervals(),
-        minutes(&[15, 30, 60])
+        minutes(&[15, 30, 60, 120])
     );
+    static SHORTER: Info = Info {
+        every: Some(Duration::from_secs(15 * 60)),
+        shortest: Duration::from_secs(5 * 60),
+        ..Info::PERCENT
+    };
+    let choice = Choice::new(Module::new(&SHORTER));
+    assert_eq!(choice.intervals(), minutes(&[5, 15, 30, 60]));
     assert!(settings().choice(Module::CPU).intervals().is_empty());
     static SELDOM: Info = Info {
         every: Some(Duration::from_secs(12 * 60 * 60)),

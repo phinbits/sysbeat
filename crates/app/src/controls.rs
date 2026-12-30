@@ -214,6 +214,27 @@ pub fn segments<T: Copy + PartialEq + Send + Sync + 'static>(
     paint: Paint,
     choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
 ) -> El {
+    group((choices, SEGMENT), paint, choose)
+}
+
+/// Segments that may be narrower, for a row that has many of them beside its name.
+pub fn narrow_segments<T: Copy + PartialEq + Send + Sync + 'static>(
+    choices: Choices<T>,
+    paint: Paint,
+    choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
+) -> El {
+    group((choices, NARROW), paint, choose)
+}
+
+/// The narrowest a segment is, usually and in a full row.
+const SEGMENT: f32 = 40.0;
+pub const NARROW: f32 = 32.0;
+
+fn group<T: Copy + PartialEq + Send + Sync + 'static>(
+    (choices, narrowest): (Choices<T>, f32),
+    paint: Paint,
+    choose: impl Fn(&mut Popup, T) + Clone + Send + Sync + 'static,
+) -> El {
     let mut segments = row()
         .role("segmented")
         .label(choices.label)
@@ -222,7 +243,7 @@ pub fn segments<T: Copy + PartialEq + Send + Sync + 'static>(
         .fill(paint.theme.control_track);
     for (label, value) in choices.options {
         let choose = choose.clone();
-        let segment = segment(label, value == choices.selected, paint);
+        let segment = segment(label, value == choices.selected, paint).min_w(narrowest);
         segments = segments.child(segment.on_press(move |popup: &mut Popup| choose(popup, value)));
     }
     segments
@@ -261,7 +282,7 @@ pub(crate) fn segment(label: String, selected: bool, paint: Paint) -> El {
         .label(label.clone())
         .checked(selected)
         .focusable(true)
-        .min_w(40.0)
+        .min_w(SEGMENT)
         .h(22.0)
         .px(space::S1)
         .center()

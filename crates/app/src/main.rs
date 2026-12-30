@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+mod alert_row;
 mod alerts;
 mod catalog;
 mod chart;
@@ -31,16 +32,19 @@ mod scenes;
 mod settings;
 mod settings_page;
 mod stats;
+mod step_row;
 mod style_page;
 mod style_rows;
 mod surfaces;
 mod taskbar;
 mod top;
 mod tray;
+mod typed;
 mod widget;
 mod worker;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use rune::prefs::Prefs;
@@ -48,7 +52,7 @@ use rune::{
     AnyWindowSpec, App, AppHandle, AppSpec, CpuFirst, RunOptions, WindowOptions, WindowSpec,
 };
 use sysbeat_core::{Click, GaugeRenderer, ScreenRect};
-use sysbeat_plugins::usage;
+use sysbeat_plugins::{check, usage};
 
 use facts::Facts;
 use monitor::{Listener, Monitor};
@@ -64,11 +68,8 @@ use widget::Widget;
 const APP_ID: &str = "dev.sysbeat.app";
 
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    // How a bundled plugin's command starts the app: it only measures, and shows nothing.
-    if args.next().is_some_and(|arg| arg == usage::MODE) {
-        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
-        return usage::run(&args);
+    if let Some(code) = helper(std::env::args_os().skip(1)) {
+        std::process::exit(code);
     }
     rune::set_app_id(APP_ID);
     // Launching at login makes a second copy likely.
@@ -82,6 +83,22 @@ fn main() {
             std::process::exit(1);
         })
     });
+}
+
+/// The modes that show nothing: how a bundled plugin's command measures, and how whoever writes a
+/// plugin tries it. Returns the exit code, or `None` to start the app.
+fn helper(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
+    let mode = args.next()?;
+    if mode == usage::MODE {
+        let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+        usage::run(&args);
+        return Some(0);
+    }
+    if mode == check::MODE {
+        let args: Vec<OsString> = args.collect();
+        return Some(i32::from(!check::run(&args)));
+    }
+    None
 }
 
 fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
@@ -243,4 +260,18 @@ fn open_popup(popup: &AppHandle<Popup>, page: Page, anchor: Option<ScreenRect>) 
             window.open();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_ends_without_starting_the_app() {
+        let run = |args: &[&str]| helper(args.iter().map(OsString::from));
+        assert_eq!(run(&["check", "/no/such/folder"]), Some(1));
+        assert_eq!(run(&["check"]), Some(1));
+        assert_eq!(run(&["--snap", "popup.png"]), None);
+        assert_eq!(run(&[]), None);
+    }
 }

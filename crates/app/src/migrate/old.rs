@@ -3,7 +3,7 @@
 use sysbeat_core::{Coloring, Flags, Label, Module, Parts, Style, Unit, without_text};
 
 use crate::faces::Face;
-use crate::saved::choice::{BARS, COLOR, GAUGE, LABEL, LIMIT, PARTS, is_of_bar, key, limit, parts};
+use crate::saved::choice::{BARS, COLOR, GAUGE, LABEL, LIMIT, PARTS, is_of_bar, key, parts};
 use crate::saved::{Values, get};
 use crate::settings::{Choice, Settings};
 
@@ -114,13 +114,19 @@ fn rising(old: &Old) -> Option<Coloring> {
     })
 }
 
+/// The alert limit saved as `saved`, if the module offers it. The old app had no others.
+fn offered(module: Module, saved: u64) -> Option<u8> {
+    let limits = module.alert.as_ref().map_or(&[][..], |alert| alert.limits);
+    limits.iter().copied().find(|l| u64::from(*l) == saved)
+}
+
 impl Old {
     pub fn read(module: Module, values: &Values) -> Self {
         let name = |name| key(module, name);
         let saved = values.get(&name(PARTS)).and_then(|v| parts(module, v));
         let alert = get::<u64>(values, &name(LIMIT)).and_then(|saved| match saved {
             0 => Some(None),
-            saved => limit(module, saved).map(Some),
+            saved => offered(module, saved).map(Some),
         });
         Self {
             module,
@@ -208,7 +214,9 @@ impl Old {
             let differs = module.seen(color) != module.seen(inherited.color);
             face.own.color = differs.then_some(color);
         }
-        face.limit = self.alert.unwrap_or(face.limit);
+        face.alerts = self
+            .alert
+            .map_or(face.alerts, |level| level.into_iter().collect());
         if let (true, Some(label)) = (first, self.label) {
             face.label = label;
             // The gauge was labelled after the plugin, whichever bar comes first now.

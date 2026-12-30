@@ -1,6 +1,6 @@
 use rune::rune_json::parse_owned;
 use sysbeat_core::{
-    Alert, BarInfo, Color, Coloring, Info, LabelAt, Levels, Part, Preset, Style, Swatch,
+    Alert, AlertAt, BarInfo, Color, Coloring, Info, LabelAt, Levels, Part, Preset, Style, Swatch,
 };
 
 use super::*;
@@ -111,7 +111,10 @@ fn what_most_built_in_modules_have_becomes_the_default() {
     assert_eq!(cpu.color, Some(Coloring::Levels(Levels::preset(false))));
     let battery = own(settings, Module::BATTERY, 0);
     assert!(battery.parts.is_some() && battery.color.is_none());
-    assert_eq!(settings.choice(Module::CPU).faces[0].limit, Some(90));
+    assert_eq!(
+        settings.choice(Module::CPU).faces[0].alerts,
+        AlertAt::from_iter([90])
+    );
 }
 
 #[test]
@@ -128,8 +131,9 @@ fn a_plugin_s_chosen_limits_keep_its_label_color_and_alert() {
     assert_eq!(own(settings, PLUGIN, 1).parts, None);
     let teal = Coloring::One(Color::Named(Swatch::Teal));
     assert_eq!([0, 1].map(|s| look(settings, PLUGIN, s).color), [teal; 2]);
-    let alerts = choice.faces.map(|face| face.limit);
-    assert_eq!(alerts[..3], [Some(80), Some(80), None]);
+    let alerts = choice.faces.map(|face| face.alerts);
+    let eighty = AlertAt::from_iter([80]);
+    assert_eq!(alerts[..3], [eighty, eighty, AlertAt::default()]);
     assert!(!own(settings, PLUGIN, 2).any());
     for key in ["plugin.claude_color", "plugin.claude_gauge_parts", BACKUP] {
         assert!(!loaded.prefs.contains(key), "{key}");
@@ -170,7 +174,7 @@ fn a_plugin_that_comes_back_is_converted_then() {
     assert_eq!(back.normal.style.parts, parts(&[Part::Bar]));
     let choice = back.normal.choice(PLUGIN);
     assert_eq!([choice.label(0), choice.label(1)], ["CL", "WK"]);
-    assert_eq!(choice.faces[1].limit, Some(80));
+    assert_eq!(choice.faces[1].alerts, AlertAt::from_iter([80]));
     back.reload(&modules());
     assert_eq!(back.normal.choice(PLUGIN), choice);
 }
@@ -234,7 +238,10 @@ fn an_old_key_leaves_what_the_limits_have_of_their_own() {
     let red = Coloring::One(Color::Named(Swatch::Red));
     assert_eq!([0, 1].map(|s| look(&filled, PLUGIN, s).color), [red; 2]);
     assert_eq!(filled.choice(PLUGIN).label(0), "CL");
-    assert_eq!(filled.choice(PLUGIN).faces[0].limit, Some(80));
+    assert_eq!(
+        filled.choice(PLUGIN).faces[0].alerts,
+        AlertAt::from_iter([80])
+    );
 }
 
 #[test]
@@ -266,7 +273,7 @@ fn a_profile_s_old_values_are_converted_when_the_plugin_comes_back() {
     let desk = back.settings(Some(1));
     let choice = desk.choice(PLUGIN);
     assert_eq!(choice.label(0), "DSK");
-    assert_eq!(choice.faces[0].limit, Some(95));
+    assert_eq!(choice.faces[0].alerts, AlertAt::from_iter([95]));
     let red = Coloring::One(Color::Named(Swatch::Red));
     assert_eq!(look(&desk, PLUGIN, 0).color, red);
     assert!(left(&back.prefs, &modules()).is_none());
@@ -290,9 +297,9 @@ fn an_unusable_value_of_a_profile_leaves_the_normal_one() {
     old.set("label_position", "beside").unwrap();
     old.set("bar_box", "shared").unwrap();
     let profiles = r#"[{"id": 1, "name": "Desk", "when": "picked", "changes": {
-        "label_position": "sideways", "bar_box": 7, "cpu_alert_percent": 91,
+        "label_position": "sideways", "bar_box": 7, "cpu_alert_percent": 191,
         "cpu_color": "plaid", "cpu_gauge_parts": ["label"],
-        "plugin.claude_label": 5, "plugin.claude_alert_percent": 91}}]"#;
+        "plugin.claude_label": 5, "plugin.claude_alert_percent": 191}}]"#;
     old.set(LIST, &parse_owned(profiles).unwrap()).unwrap();
     let loaded = Profiles::load(old, &modules());
     assert_eq!(loaded.settings(Some(1)), loaded.normal);

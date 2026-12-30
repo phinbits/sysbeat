@@ -10,7 +10,8 @@ use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::tools;
 
-/// A failure is tried again after this at the latest, however long the interval.
+/// A failure is tried again after this at the latest, however long the interval, and at the
+/// earliest after `Manifest::retry_after`.
 const FAILURE_WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// A line of output, or why there is none.
@@ -34,7 +35,7 @@ fn recent() -> MutexGuard<'static, Vec<Run>> {
     RECENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The app's own usage commands ask the same account from any folder, so also from the copy that
+/// The app's own usage commands ask the same account from any folder, so also from the one that
 /// "Customize" makes. Only an account given as a relative path is another one in each folder.
 fn same(run: &Run, manifest: &Manifest) -> bool {
     let account = manifest.command.get(3);
@@ -50,7 +51,7 @@ pub fn wait(manifest: &Manifest, news: &News, every: Duration) -> Duration {
         Err(_) => true,
     };
     if failed {
-        every.min(FAILURE_WAIT)
+        every.min(FAILURE_WAIT).max(manifest.retry_after())
     } else {
         every
     }
@@ -92,6 +93,29 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    fn parse(command: &str) -> Manifest {
+        let json = format!(r#"{{"name": "A", "command": {command}}}"#);
+        Manifest::parse(Path::new("/own/a"), &json)
+            .unwrap()
+            .remove(0)
+    }
+
+    #[test]
+    fn a_failed_check_of_claude_waits_15_minutes_whatever_is_chosen() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        let failed: News = Err("refused".into());
+        let waits = |tool| {
+            let manifest = parse(&format!(r#"["sysbeat", "usage", "{tool}"]"#));
+            [5, 15, 60].map(|every| wait(&manifest, &failed, minutes(every)))
+        };
+        assert_eq!(waits("claude"), [minutes(15); 3]);
+        assert_eq!(waits("codex"), [minutes(5), minutes(15), minutes(15)]);
+        let claude = parse(r#"["sysbeat", "usage", "claude"]"#);
+        let fine: News = Ok("{}".into());
+        assert_eq!(wait(&claude, &fine, minutes(5)), minutes(5));
+        assert_eq!(claude.floor(), minutes(5), "after a change of options");
+    }
 
     #[test]
     fn only_the_app_s_own_usage_is_the_same_from_another_folder() {

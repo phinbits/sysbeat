@@ -8,9 +8,13 @@ use rune::{El, col, row, spacer, text, text_input};
 use sysbeat_core::{LABEL_CHARS, Module, OptionInfo};
 
 use crate::chips::chip_width;
-use crate::controls::{Choices, ROW, Switch, choice_row, segments, switch_row};
+use crate::controls::{
+    Choices, NARROW, ROW, Switch, choice_row, narrow_segments, segment, segments, switch_row,
+};
+use crate::faces::LONGEST;
 use crate::popup::{BODY, CONTENT_WIDTH, Paint, Popup};
 use crate::settings::Choice;
+use crate::typed::{self, Field};
 
 pub fn label_row(popup: &Popup, (module, slot): (Module, usize), paint: Paint) -> El {
     let theme = paint.theme;
@@ -89,28 +93,64 @@ fn option_row(choice: &Choice, (i, option): (usize, &'static OptionInfo), paint:
         .child(line().child(spacer()).child(segments))
 }
 
-/// How often the command runs, for a module that runs one.
-pub fn check_row(choice: &Choice, paint: Paint) -> Option<El> {
-    let (module, own) = (choice.module, choice.module.every?);
-    let options = choice.intervals().into_iter();
+/// How often the command runs, for a module that runs one: one of those offered, or typed.
+pub fn check_row(popup: &Popup, choice: &Choice, paint: Paint) -> Option<El> {
+    let (module, usual) = (choice.module, choice.module.every?);
+    let offered = choice.intervals();
+    let now = choice.every.unwrap_or(usual);
+    let own = (!offered.contains(&now)).then_some(now);
     let every = Choices {
         label: "Check every",
-        options: options.map(|every| (spelled(every), every)).collect(),
-        selected: choice.every.unwrap_or(own),
+        options: offered.into_iter().map(|e| (short(e), e)).collect(),
+        selected: now,
     };
-    Some(choice_row(every, paint, move |popup, every| {
-        let every = (every != own).then_some(every);
-        popup.change(|settings| settings.set(module, |c| c.every = every));
-    }))
+    let offered = narrow_segments(every, paint, move |popup, every| {
+        pick_every(popup, module, every);
+    });
+    let field = Field::Every(module);
+    let shown = own.map_or_else(|| "Other".to_owned(), short);
+    let minutes = own.map(|every| every.as_secs() / 60).filter(|m| *m > 0);
+    let other = segment(shown, own.is_some(), paint)
+        .min_w(NARROW)
+        .on_press(move |popup: &mut Popup| popup.type_into(field, minutes));
+    let name = "Minutes between two checks";
+    let other = typed::or_field(popup, (field, name, "min"), paint, other);
+    Some(
+        row()
+            .w_full()
+            .h(ROW)
+            // No gap: the spacer is all there is between, which the widest typed time needs.
+            .center_y()
+            .child(text("Check every").font(BODY).color(paint.theme.text))
+            .child(spacer())
+            .child(offered.child(other)),
+    )
 }
 
-/// In the largest unit that says it in whole numbers.
-fn spelled(every: Duration) -> String {
+/// Takes the minutes typed, or the nearest there can be.
+pub fn set_every(popup: &mut Popup, module: Module, minutes: u64) {
+    let Some(range) = popup.edited().choice(module).every_range() else {
+        return;
+    };
+    let least = range.start().as_secs().div_ceil(60).max(1);
+    let most = LONGEST.as_secs() / 60;
+    let minutes = minutes.clamp(least, most.max(least));
+    pick_every(popup, module, Duration::from_secs(minutes * 60));
+}
+
+fn pick_every(popup: &mut Popup, module: Module, every: Duration) {
+    let every = (Some(every) != module.every).then_some(every);
+    popup.change(|settings| settings.set(module, |c| c.every = every));
+}
+
+/// In the largest unit that says it in whole numbers. Short, as all choices share a row with
+/// their name.
+fn short(every: Duration) -> String {
     let seconds = every.as_secs();
     match seconds {
-        s if s % 3600 == 0 => format!("{} h", s / 3600),
-        s if s % 60 == 0 => format!("{} min", s / 60),
-        s => format!("{s} s"),
+        s if s % 3600 == 0 => format!("{}h", s / 3600),
+        s if s % 60 == 0 => format!("{}m", s / 60),
+        s => format!("{s}s"),
     }
 }
 
@@ -127,11 +167,8 @@ mod tests {
 
     #[test]
     fn an_interval_is_spelled_in_whole_units() {
-        let spelled = |seconds| spelled(Duration::from_secs(seconds));
-        let all = [10, 90, 180, 900, 3600, 5400, 86400].map(spelled);
-        assert_eq!(
-            all,
-            ["10 s", "90 s", "3 min", "15 min", "1 h", "90 min", "24 h"]
-        );
+        let short = |seconds| short(Duration::from_secs(seconds));
+        let all = [10, 90, 180, 900, 3600, 5400, 86400].map(short);
+        assert_eq!(all, ["10s", "90s", "3m", "15m", "1h", "90m", "24h"]);
     }
 }

@@ -1,6 +1,6 @@
 use rune::prefs::Prefs;
 use rune::{Env, Runtime};
-use sysbeat_core::{BarWidth, Click, Part, strip_width};
+use sysbeat_core::{AlertAt, BarWidth, Click, Part, strip_width};
 
 use super::*;
 use crate::controls::ROW;
@@ -47,6 +47,8 @@ fn enabled(runtime: &Runtime<Popup>) -> Vec<Module> {
     let modules = saved(runtime).modules.into_iter();
     modules.filter(|c| c.enabled).map(|c| c.module).collect()
 }
+
+mod typing;
 
 #[test]
 fn the_window_is_placed_by_the_height_it_will_have() {
@@ -102,10 +104,14 @@ fn options_change_one_module() {
         press(&mut runtime, key);
     }
     let choice = saved(&runtime).choice(Module::CPU);
-    assert_eq!((choice.faces[0].limit, choice.always), (Some(90), true));
+    assert_eq!(
+        (choice.faces[0].alerts, choice.always),
+        (AlertAt::from_iter([90]), true)
+    );
     assert!(!choice.overview && !choice.toggles.has(0usize));
-    press(&mut runtime, "Off");
-    assert_eq!(saved(&runtime).choice(Module::CPU).faces[0].limit, None);
+    press(&mut runtime, "90%");
+    let alerts = saved(&runtime).choice(Module::CPU).faces[0].alerts;
+    assert!(alerts.is_empty());
     press(&mut runtime, "back");
     assert_eq!(runtime.state.page, Page::Settings(None));
 }
@@ -376,9 +382,9 @@ fn each_limit_has_its_switch_its_place_and_its_page() {
     press(&mut runtime, "gauge-week");
     press(&mut runtime, "gauge-fable");
     assert_eq!(choice(&runtime).shown().collect::<Vec<_>>(), [0, 2]);
-    press(&mut runtime, "30 min");
+    press(&mut runtime, "30m");
     assert_eq!(choice(&runtime).every, Some(Duration::from_secs(1800)));
-    press(&mut runtime, "15 min");
+    press(&mut runtime, "15m");
     assert_eq!(choice(&runtime).every, None, "as the plugin says");
     let (x, y) = runtime.find("move-session").unwrap();
     runtime.pointer_down(x, y);
@@ -389,8 +395,9 @@ fn each_limit_has_its_switch_its_place_and_its_page() {
     press(&mut runtime, "week");
     assert_eq!(runtime.state.page, Page::Limit(usage, 1, None));
     press(&mut runtime, "90%");
-    let limits = choice(&runtime).faces.map(|face| face.limit);
-    assert_eq!(limits[..3], [None, Some(90), None]);
+    let limits = choice(&runtime).faces.map(|face| face.alerts);
+    let at = |levels: &[u8]| AlertAt::from_iter(levels.iter().copied());
+    assert_eq!(limits[..3], [at(&[]), at(&[90]), at(&[])]);
     press(&mut runtime, "label-field");
     let typed = |runtime: &mut Runtime<Popup>, key| {
         runtime.key(KeyEvent {
@@ -478,14 +485,14 @@ fn a_copied_plugin_leaves_the_note_about_a_broken_one() {
     let mut runtime = runtime("plugins");
     let popup = &mut runtime.state;
     popup.plugin_note = Some("Plugin x: name is missing".into());
-    popup.note_copy(Ok(()));
+    popup.note_customize(Ok(()));
     assert_eq!(
         popup.plugin_note.as_deref(),
         Some("Plugin x: name is missing")
     );
-    popup.note_copy(Err("no room".into()));
+    popup.note_customize(Err("no room".into()));
     let note = popup.plugin_note.as_deref();
-    assert_eq!(note, Some("Can't copy the plugin: no room"));
+    assert_eq!(note, Some("Can't customize the plugin: no room"));
 }
 
 #[test]

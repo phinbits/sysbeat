@@ -171,3 +171,27 @@ fn a_shorter_interval_waits_from_now() {
     runner.configure(Picked::default(), None);
     assert!(runner.shared.lock().heard_at >= changed);
 }
+
+#[test]
+fn no_choice_makes_it_run_more_often_than_it_may() {
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    for (command, shortest) in [
+        (r#"["sysbeat", "usage", "claude"]"#, minutes(5)),
+        (r#"["./sysbeat-pace-test"]"#, minutes(15)),
+    ] {
+        let json = format!(r#"{{"name": "A", "command": {command}, "interval": 900}}"#);
+        let manifest = Manifest::parse(&std::env::temp_dir().join("paced"), &json)
+            .unwrap()
+            .remove(0);
+        let mut runner = Runner::start(&manifest);
+        // So that nothing runs.
+        runner.rest();
+        let mut chosen = |every| {
+            runner.configure(Picked::default(), every);
+            runner.shared.lock().every
+        };
+        assert_eq!(chosen(None), minutes(15));
+        assert_eq!(chosen(Some(minutes(1))), shortest, "{command}");
+        assert_eq!(chosen(Some(minutes(45))), minutes(45));
+    }
+}

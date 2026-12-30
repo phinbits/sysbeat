@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rune::rune_json::Value;
-use sysbeat_core::{BarWidth, Corners, Label, LabelAt, Module, Own, Parts};
+use sysbeat_core::{AlertAt, BarWidth, Corners, Label, LabelAt, Module, Own, Parts};
 
 use super::{Values, get, named, texts};
 use crate::faces::Face;
@@ -23,7 +23,7 @@ const HIDDEN: char = '-';
 pub const GAUGE: &str = "gauge";
 pub const LABEL: &str = "label";
 pub const PARTS: &str = "gauge_parts";
-/// 0 is off.
+/// 0 is none, a number is one, a list is several.
 pub const LIMIT: &str = "alert_percent";
 pub const COLOR: &str = "color";
 const LABEL_AT: &str = "label_position";
@@ -119,7 +119,7 @@ impl Choice {
             put(GAUGE, face.gauge.into());
         }
         put(LABEL, face.label.text().into());
-        put(LIMIT, u64::from(face.limit.unwrap_or(0)).into());
+        put(LIMIT, spelled_alerts(face.alerts));
         let own = face.own;
         let parts = own.parts.map(|parts| texts(parts.spelled(module)));
         put(PARTS, parts.unwrap_or_default());
@@ -149,7 +149,7 @@ impl Choice {
         self.read_options(values);
         self.every = own(values, &key(module, EVERY), self.every, |saved| {
             let saved = Duration::from_secs(saved.as_u64()?);
-            self.intervals().into_iter().find(|every| *every == saved)
+            self.every_range()?.contains(&saved).then_some(saved)
         });
         // As often as the plugin says goes without saying.
         self.every = self.every.filter(|every| Some(*every) != module.every);
@@ -212,11 +212,9 @@ impl Face {
         if let Some(label) = get::<String>(values, &name(LABEL)) {
             self.label = Label::new(&label);
         }
-        match get::<u64>(values, &name(LIMIT)) {
-            Some(0) => self.limit = None,
-            Some(saved) => self.limit = limit(module, saved).or(self.limit),
-            None => {}
-        }
+        let saved = values.get(&name(LIMIT));
+        let saved = saved.and_then(|saved| alerts(module, saved));
+        self.alerts = saved.unwrap_or(self.alerts);
         let old = self.own;
         self.own = Own {
             parts: own(values, &name(PARTS), old.parts, |v| parts(module, v)),
@@ -234,10 +232,43 @@ impl Face {
     }
 }
 
-/// The alert limit saved as `saved`, if the module offers it.
-pub fn limit(module: Module, saved: u64) -> Option<u8> {
-    let limits = module.alert.as_ref().map_or(&[][..], |alert| alert.limits);
-    limits.iter().copied().find(|l| u64::from(*l) == saved)
+/// How many levels of the user's own a gauge can have, so that all chips fit in their row.
+pub const OWN_LEVELS: usize = 2;
+
+fn spelled_alerts(at: AlertAt) -> Value {
+    let mut levels = at.iter().map(u64::from);
+    match (levels.next(), levels.next()) {
+        (None, _) => 0u64.into(),
+        (Some(one), None) => one.into(),
+        _ => texts(at.iter().map(u64::from)),
+    }
+}
+
+/// The alert levels saved as `saved`, without the entries that are unusable and those there is no
+/// chip for. `None` when nothing of it is usable.
+pub fn alerts(module: Module, saved: &Value) -> Option<AlertAt> {
+    let offered = module.alert.as_ref()?.limits;
+    let entries = match saved.as_array() {
+        Some(entries) => entries.iter().collect(),
+        None if saved.as_u64() == Some(0) => Vec::new(),
+        None => vec![saved],
+    };
+    let mut at = AlertAt::default();
+    let mut own = 0;
+    for entry in &entries {
+        let level = entry.as_u64().and_then(|level| u8::try_from(level).ok());
+        let Some(level) = level.filter(|l| (1..=99).contains(l) && !at.has(*l)) else {
+            continue;
+        };
+        if !offered.contains(&level) {
+            if own == OWN_LEVELS {
+                continue;
+            }
+            own += 1;
+        }
+        at.set(level, true);
+    }
+    (entries.is_empty() || !at.is_empty()).then_some(at)
 }
 
 /// Keys of parts as the file has them.

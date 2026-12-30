@@ -10,6 +10,8 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
 - `crates/plugins`: modules that a command measures: the user's own, and the bundled ones. No UI
   framework either, only Rune's JSON parser.
 - `plugins/`: the `plugin.json` of each bundled plugin, embedded into the app.
+- `skills/sysbeat-plugin/`: the agent skill for writing plugins. Its `references/format.md` is the
+  one description of the plugin format.
 - `crates/taskbar`: the strip on the Windows taskbar, on plain Win32, and on macOS the check whether
   the menu bar has room for the item. On both, whether the user is away.
   From Rune only its Objective-C bindings. Empty on other platforms.
@@ -26,9 +28,9 @@ A module is one file in `crates/core/src/modules/` and a line in `modules.rs`. I
 
 - An `Info`: a constant description with its name and icon, the parts its gauge can have, its own
   switches (`toggles`), the bars a plugin reports (`bars`) and its own `options`, how often a plugin
-  runs (`every`), alert limits, and how the overview draws it. The settings pages, the overview, the
-  panel, gauges and alerts all work from that. None of them may ask which module it is: when one
-  needs something special, describe it in `Info`.
+  runs (`every`) and how often it may (`shortest`), alert limits, and how the overview draws it. The
+  settings pages, the overview, the panel, gauges and alerts all work from that. None of them may ask
+  which module it is: when one needs something special, describe it in `Info`.
 - A `Meter`, which measures. It is started when something first needs the module, told to `rest` when
   nothing does, and dropped 30 seconds later.
 
@@ -55,7 +57,7 @@ everyone wants.
 - The default's levels are for what rises. For a module that matters when it falls they are turned round
   (`Coloring::mirrored`). A list of a gauge's own or a plugin's stays as written.
 - One module is read, listed and run as one, but each of its bars is a gauge with its own `Face`:
-  shown, label, style, alert. A gauge is named by its module and slot. A module without bars has slot 0.
+  shown, label, style, alert levels. A gauge is named by its module and slot. A module without bars has slot 0.
 - A module with bars keeps its reading as reported. `Module::limit` and `History::limit` take one bar's
   from it where it is shown or alerted on. So a change needs no new run, and `uses` gets it as reported.
 
@@ -66,7 +68,9 @@ The main settings page lists the built-in modules and only the plugins that are 
 Moving a row moves it next to the rows in sight, and those hidden keep their place among the others.
 Keep the main page lean: a new setting goes onto the page it belongs to, not a new row there. How a
 gauge looks goes onto the style pages, which share their rows (`style_rows.rs`, `color_row.rs`). What a
-module or limit does goes onto its own page.
+module or limit does goes onto its own page. A number of the user's own is typed into the one small
+field (`typed.rs`), which takes the place of what it sets, so that no page gets longer. A level can be
+turned on beside others, and `Alerts` tells each once: turning one on or off repeats nothing.
 
 ## Profiles
 
@@ -86,6 +90,8 @@ worker the active settings only: neither knows about profiles.
   `color`, `bar_width`, `bar_corners`, `label`, `alert_percent`, `gauge`. A module with bars has
   `<module>_bars`, their order with `-` before a hidden one, instead of `gauge`. `<module>_check_seconds`
   is a plugin's chosen interval. An option's value is `<module>:option:<id>`.
+- `alert_percent` is 0 for no level, a number for one and a list for several, at most as many as the
+  row has chips for (`OWN_LEVELS`).
 - No two of these names may ever be the same, whatever ids a plugin has: else a value picked for one
   could be the command that turns another on. Ids have no colon, so a new kind of name needs its own form.
 - `style_version` tells a file apart from one before the default style, which `migrate.rs` converts. The
@@ -96,14 +102,16 @@ worker the active settings only: neither knows about profiles.
 
 ## Plugins
 
-README.md has the format, which is public: its keys must keep their meaning.
+`skills/sysbeat-plugin/references/format.md` has the format, which is public: its keys must keep their
+meaning. The skill ships with it, so look at `SKILL.md` with every change of the format, of `check` or of
+where the app keeps plugins. README.md only introduces plugins and links there.
 
 - Put nothing but settings into the settings folder, `dev.sysbeat.app`: with a folder inside, macOS takes
   it for an app and refuses every write.
 - Outside modules are off until the user turns them on, on the page that shows the whole command, directly
   below the switch: that page can be longer than the screen. Never run one before that: it has all the
   user's rights. Bundled ones show no command (`shown_command`), as theirs is the app itself, so the list
-  turns them on at once. A copy in the user's folder is an outside one.
+  turns them on at once. One in the user's folder, also what "Customize" makes, is an outside one.
 - What is saved as "enabled" is the command itself, so a changed one is off again. How `manifest.rs`
   spells it (`display`) must therefore not change either.
 - A run starts only while its module is needed. One that is going then has until the meter is dropped,
@@ -116,17 +124,27 @@ README.md has the format, which is public: its keys must keep their meaning.
 - What a command that ended said is kept (`recent.rs`), so that a new meter keeps to the interval.
   The app's own usage commands are the same from any folder, unless the account is a relative path.
   After a change of options only `usage::shortest` still holds.
-- A command starts only once the meter is configured with its options and interval. The user can make
-  the interval longer than the manifest's, never shorter, and a change alone runs nothing early.
+- A command starts only once the meter is configured with its options and interval. The user can't make
+  the interval shorter than `Manifest::shortest`: the manifest's, or `usage::shortest` for the app's own
+  usage commands. A change alone runs nothing early.
 - `uses` (`uses.rs`, `worker/hand.rs`) hands a command other modules' latest readings, kept in memory only.
   It never turns a module on (`Need::all`), and a plugin that has it can't be used, so there are no loops.
 - Each of `instances` is a module with its own key, `plugin.<folder>.<id>`, and its own command.
+- `based_on` (`based_on.rs`) completes a `plugin.json` with a bundled plugin's top-level keys. The result
+  is an outside plugin like any other. Only bundled ones can be named, so there are no chains.
+- `sysbeat check <folder>` (`check.rs`) is for whoever writes a plugin. `main` enters it before anything
+  of the app. It reads with the app's own code, runs each command once and reads no settings. A new key
+  goes into its list of known ones too (`check/keys.rs`). On unix it catches SIGINT, SIGTERM and SIGHUP
+  to stop the running command (`process.rs`). The app and `sysbeat usage` catch none.
 
 ## Bundled plugins
 
 The usage modules are plugins in the public format (`bundled.rs`). Their program `sysbeat` is the app
 itself in its helper mode, `sysbeat usage <tool> [account]` (`usage.rs`), which `main` enters before
 anything of the app. It prints one line and ends.
+
+"Customize" on their page makes a plugin of the user's own that only says `based_on`, so their names,
+like their bars' ids, must not change.
 
 - One is listed only when its tool is found. `tools.rs` has the one list of folders looked in beside
   `PATH`.

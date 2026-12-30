@@ -50,6 +50,7 @@ pub fn view(popup: &Popup, (module, slot): (Module, usize), paint: Paint) -> El 
         .children(style_rows::part_rows(popup, (&settings, target), paint))
         .children(label)
         .children(color_row::rows(
+            popup,
             target,
             (style.color, own.color.is_some()),
             paint,

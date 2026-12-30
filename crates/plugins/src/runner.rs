@@ -15,7 +15,7 @@ mod input;
 mod schedule;
 
 /// Longer than any sensible line.
-const LONGEST_LINE: u64 = 64 * 1024;
+pub(crate) const LONGEST_LINE: u64 = 64 * 1024;
 /// How many intervals may pass without a line before the command counts as stuck.
 const PATIENCE: u32 = 3;
 /// For a slow start on top of that.
@@ -149,9 +149,9 @@ impl Meter for Runner {
     }
 
     fn configure(&mut self, picked: Picked, every: Option<Duration>) {
-        // Never more often than the plugin's own.
-        let own = self.manifest.interval;
-        let every = every.map_or(own, |every| every.max(own));
+        // Never more often than the plugin allows.
+        let shortest = self.manifest.shortest();
+        let every = every.map_or(self.manifest.interval, |every| every.max(shortest));
         self.patience = every * PATIENCE + SLACK;
         self.shared.configure(&self.manifest, (picked, every));
     }
@@ -336,7 +336,7 @@ impl Shared {
     }
 }
 
-fn command(manifest: &Manifest, options: &Variables) -> io::Result<Command> {
+pub(crate) fn command(manifest: &Manifest, options: &Variables) -> io::Result<Command> {
     let program = &manifest.command[0];
     // A path starts from the plugin's folder. Anything else is looked up in the `PATH`.
     let mut command = if program == tools::SELF {

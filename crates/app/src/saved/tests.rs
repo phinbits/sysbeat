@@ -1,5 +1,6 @@
 use sysbeat_core::{
-    BarInfo, Bars, Color, Coloring, Info, Label, Levels, OptionInfo, Own, Parts, Style, Swatch,
+    AlertAt, BarInfo, Bars, Color, Coloring, Info, Label, Levels, OptionInfo, Own, Parts, Style,
+    Swatch,
 };
 
 use super::*;
@@ -52,7 +53,7 @@ fn a_saved_choice_loads_back() {
             width: Some(BarWidth::Wide),
             corners: Some(Corners::Rounded),
         };
-        (c.faces[0].limit, c.panel) = (Some(90), false);
+        (c.faces[0].alerts, c.panel) = (AlertAt::from_iter([90]), false);
     });
     chosen.save(&mut prefs).unwrap();
     assert_eq!(load(&prefs), chosen);
@@ -185,7 +186,7 @@ fn labels_limits_options_and_the_interval_load_back() {
         c.faces[1].label = Label::new("CC");
         c.faces[0].gauge = false;
         c.faces[2].gauge = true;
-        c.faces[2].limit = None;
+        c.faces[2].alerts = Default::default();
         c.move_limit(2, 0);
         c.options = [1, 1, 0, 0, 0, 0];
         c.every = Some(Duration::from_secs(3600));
@@ -297,7 +298,7 @@ fn unusable_values_fall_back() {
     prefs.set(BAR_WIDTH, &7u64).unwrap();
     prefs.set(WIDGET, "left").unwrap();
     prefs.set("cpu_enabled", "no").unwrap();
-    prefs.set("cpu_alert_percent", &91u64).unwrap();
+    prefs.set("cpu_alert_percent", &191u64).unwrap();
     prefs.set("cpu_color", "mauve").unwrap();
     prefs.set("memory_color", &[80u64]).unwrap();
     prefs.set("cpu_gauge_parts", &["label"]).unwrap();
@@ -310,4 +311,75 @@ fn unusable_values_fall_back() {
     prefs.set(LIMITS, "far").unwrap();
     let loaded = Settings::load(&prefs, &Module::BUILT_IN);
     assert_eq!(loaded, Settings::new(&Module::BUILT_IN));
+}
+
+/// A module with alerts, and a plugin that runs every 15 minutes and at most every 5.
+fn checked() -> Module {
+    static INFO: Info = Info {
+        key: "plugin.checked",
+        every: Some(Duration::from_secs(900)),
+        shortest: Duration::from_secs(300),
+        ..Info::PERCENT
+    };
+    Module::new(&INFO)
+}
+
+#[test]
+fn alert_levels_are_saved_as_nothing_one_or_a_list() {
+    let shapes: [(&[u8], &str); 3] = [(&[], "0"), (&[90], "90"), (&[85, 90], "[85,90]")];
+    for (levels, shape) in shapes {
+        let mut settings = Settings::new(&Module::BUILT_IN);
+        let at = AlertAt::from_iter(levels.iter().copied());
+        settings.set(Module::CPU, |c| c.faces[0].alerts = at);
+        let value = settings.values().remove("cpu_alert_percent").unwrap();
+        assert_eq!(value, rune::rune_json::parse_owned(shape).unwrap());
+        let mut prefs = Prefs::memory();
+        settings.save(&mut prefs).unwrap();
+        assert_eq!(
+            Settings::load(&prefs, &Module::BUILT_IN),
+            settings,
+            "{shape}"
+        );
+    }
+}
+
+#[test]
+fn unusable_alert_levels_are_left_out() {
+    let read = |saved: &str| {
+        let value = rune::rune_json::parse_owned(saved).unwrap();
+        let mut settings = Settings::new(&Module::BUILT_IN);
+        settings.set(Module::CPU, |c| c.faces[0].alerts.set(95, true));
+        let values = Values::from([("cpu_alert_percent".to_owned(), value)]);
+        let cpu = settings.with(&values).choice(Module::CPU);
+        cpu.faces[0].alerts.iter().collect::<Vec<_>>()
+    };
+    assert_eq!(read(r#"[90, "80", 0, 100, 2.5, 90]"#), [90]);
+    // No more than the row has chips for: the offered ones and two of the user's own.
+    assert_eq!(read("[1, 2, 3, 80, 90, 95]"), [1, 2, 80, 90, 95]);
+    assert_eq!(read("[]"), Vec::<u8>::new());
+    for unusable in ["101", r#""80""#, r#"[0, "a"]"#, "null"] {
+        assert_eq!(read(unusable), [95], "{unusable}");
+    }
+}
+
+#[test]
+fn any_check_time_in_range_is_read() {
+    let read = |seconds: u64| {
+        let settings = Settings::new(&[checked()]);
+        let name = "plugin.checked_check_seconds".to_owned();
+        let values = Values::from([(name, seconds.into())]);
+        let choice = settings.with(&values).choice(checked());
+        choice.every.map(|every| every.as_secs())
+    };
+    assert_eq!(read(300), Some(300));
+    assert_eq!(read(2700), Some(2700));
+    assert_eq!(read(86_400), Some(86_400));
+    assert_eq!([read(900), read(299), read(86_401)], [None; 3]);
+}
+
+#[test]
+fn ten_seconds_can_be_the_time_between_samples() {
+    let values = Values::from([(INTERVAL.to_owned(), 10u64.into())]);
+    let settings = Settings::new(&Module::BUILT_IN).with(&values);
+    assert_eq!(settings.interval, Duration::from_secs(10));
 }

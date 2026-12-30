@@ -58,15 +58,28 @@ impl Bundled {
     }
 }
 
-/// Copies a bundled plugin into the user's `folder` to be changed there, and returns where it is.
-/// What is there already stays as it is.
+/// The names of all of them, on this machine or not.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|plugin| plugin.name)
+}
+
+/// The `plugin.json` of the one of that name.
+pub fn json(name: &str) -> Option<&'static str> {
+    ALL.iter()
+        .find(|p| p.name == name)
+        .map(|plugin| plugin.json)
+}
+
+/// Makes a plugin of the user's own, based on a bundled one, in `folder` to be changed there, and
+/// returns where it is. What is there already stays as it is.
 pub fn customize(folder: &Path, name: &str) -> io::Result<PathBuf> {
-    let plugin = ALL.iter().find(|p| p.name == name);
-    let plugin = plugin.ok_or(io::ErrorKind::NotFound)?;
-    let own = folder.join(plugin.name);
+    let name = names().find(|known| *known == name);
+    let name = name.ok_or(io::ErrorKind::NotFound)?;
+    let own = folder.join(name);
     std::fs::create_dir_all(&own)?;
     match std::fs::File::create_new(own.join(FILE)) {
-        Ok(mut file) => file.write_all(plugin.json.as_bytes())?,
+        // Only what differs has to be added, and the rest follows the bundled one.
+        Ok(mut file) => writeln!(file, "{{\n  \"based_on\": \"{name}\"\n}}")?,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
@@ -92,6 +105,22 @@ mod tests {
             assert_eq!(info.customize, Some(plugin.name));
             assert!(manifest.interval >= Duration::from_secs(300));
         }
+    }
+
+    #[test]
+    fn customizing_keeps_only_the_name_of_the_bundled_one() {
+        let folder = std::env::temp_dir().join(format!("sysbeat-based-{}", std::process::id()));
+        for name in names() {
+            let own = customize(&folder, name).unwrap();
+            let json = std::fs::read_to_string(own.join(FILE)).unwrap();
+            assert_eq!(json, format!("{{\n  \"based_on\": \"{name}\"\n}}\n"));
+            let manifest = &Manifest::read(&own, FILE).unwrap()[0];
+            let bundled = &ALL.iter().find(|p| p.name == name).unwrap();
+            let bundled = &bundled.manifests().unwrap()[0];
+            assert_eq!(manifest.command, bundled.command);
+            assert_eq!(manifest.bars, bundled.bars);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

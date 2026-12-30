@@ -22,9 +22,14 @@ pub use opencode::key_known as opencode_key_known;
 pub const MODE: &str = "usage";
 
 /// How often one account of a tool may be asked.
-pub fn shortest(tool: &str) -> Duration {
-    // Claude Code takes several seconds to start, and its service refuses frequent requests.
-    let minutes = if tool == "claude" { 15 } else { 5 };
+pub fn shortest() -> Duration {
+    Duration::from_secs(5 * 60)
+}
+
+/// How long after a failed check of a tool the next one is at the earliest.
+pub fn retry_after(tool: &str) -> Duration {
+    // Claude's service refuses frequent requests, and more of them don't end that sooner.
+    let minutes = if tool == "claude" { 15 } else { 0 };
     Duration::from_secs(minutes * 60)
 }
 

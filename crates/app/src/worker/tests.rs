@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use sysbeat_core::{BarInfo, Details, Info, Line, Reading};
+use sysbeat_core::{Alert, AlertAt, BarInfo, Details, Info, Line, Reading};
 
 use super::*;
 use crate::facts::{Facts, Watch};
@@ -138,7 +138,7 @@ fn a_gauge_is_read_every_interval_while_seen() {
 fn an_alert_keeps_reading_without_a_gauge() {
     let (module, counted) = counted!();
     let (mut worker, alerts) = worker(module, |c| {
-        (c.faces[0].gauge, c.faces[0].limit) = (false, Some(90))
+        (c.faces[0].gauge, c.faces[0].alerts) = (false, AlertAt::from_iter([90]))
     });
     let now = Instant::now();
     for seconds in [0, 2, 4, 6, 8, 10, 12] {
@@ -168,7 +168,9 @@ fn an_alert_reaches_the_user_unless_they_are_away() {
     };
     static IGNORED: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
     let module = Module::new(&INFO);
-    let (mut worker, alerts) = worker(module, |c| (c.faces[0].limit, c.always) = (Some(90), true));
+    let (mut worker, alerts) = worker(module, |c| {
+        (c.faces[0].alerts, c.always) = (AlertAt::from_iter([90]), true)
+    });
     let now = Instant::now();
     let pass = |worker: &mut Worker, seconds: std::ops::Range<u64>| {
         for second in seconds.step_by(2) {
@@ -207,7 +209,8 @@ fn a_limit_alerts_with_its_gauge_hidden_and_only_for_itself() {
     }
     let (mut worker, alerts) = worker(Module::new(&INFO), |c| {
         c.faces.iter_mut().for_each(|face| face.gauge = false);
-        (c.faces[0].limit, c.faces[1].limit) = (Some(90), Some(90));
+        (c.faces[0].alerts, c.faces[1].alerts) =
+            (AlertAt::from_iter([90]), AlertAt::from_iter([90]));
     });
     let now = Instant::now();
     for second in (0..30).step_by(2) {
@@ -224,9 +227,46 @@ fn a_limit_alerts_with_its_gauge_hidden_and_only_for_itself() {
 }
 
 #[test]
+fn a_level_turned_off_and_on_again_is_not_told_about_twice() {
+    static INFO: Info = Info {
+        key: "full",
+        alert: Some(Alert {
+            limits: &[90],
+            below: false,
+            title: "",
+            text: "",
+        }),
+        start: &|| Ok(Box::new(Full)),
+        ..Info::PERCENT
+    };
+    struct Full;
+    impl Meter for Full {
+        fn read(&mut self, _: Ask) -> std::io::Result<Reading> {
+            Ok(Reading::percent(Some(95.0)))
+        }
+    }
+    let module = Module::new(&INFO);
+    let (mut worker, alerts) = worker(module, |c| {
+        (c.faces[0].alerts, c.always) = (AlertAt::from_iter([90]), true)
+    });
+    let now = Instant::now();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    let mut run = |from: u64, on: bool| {
+        let mut settings = worker.monitor.settings();
+        settings.set(module, |c| c.faces[0].alerts.set(90, on));
+        worker.monitor.apply(settings);
+        for second in (from..from + 20).step_by(2) {
+            round(&mut worker, View::Nothing, at(second));
+        }
+        alerts.try_iter().count()
+    };
+    assert_eq!([run(0, true), run(20, false), run(40, true)], [1, 0, 0]);
+}
+
+#[test]
 fn only_what_is_always_read_goes_on_while_the_user_is_away() {
     let (module, counted) = counted!();
-    let (mut worker, _alerts) = worker(module, |c| c.faces[0].limit = Some(90));
+    let (mut worker, _alerts) = worker(module, |c| c.faces[0].alerts.set(90, true));
     let now = Instant::now();
     let at = |seconds| now + Duration::from_secs(seconds);
     round(&mut worker, View::Overview, at(0));

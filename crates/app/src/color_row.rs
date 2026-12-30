@@ -1,12 +1,13 @@
 //! The color of a look, on the style pages.
 
-use rune::tok::{radius, space, type_};
-use rune::{Color, El, el, row, spacer, text};
+use rune::tok::space;
+use rune::{Color, El, el, row, spacer};
 use sysbeat_core::{Coloring, Levels, Module, Part, Swatch, Unit};
 
 use crate::controls::{Choices, ROW, marked_choice_row};
 use crate::faces::Target;
 use crate::popup::{Paint, Popup};
+use crate::step_row;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -37,15 +38,20 @@ fn module(target: Target) -> Option<Module> {
     }
 }
 
-fn falls(target: Target) -> bool {
+pub fn falls(target: Target) -> bool {
     module(target).is_some_and(Module::falls)
 }
 
-pub fn rows(target: Target, (color, changed): (Coloring, bool), paint: Paint) -> Vec<El> {
+pub fn rows(
+    popup: &Popup,
+    target: Target,
+    (color, changed): (Coloring, bool),
+    paint: Paint,
+) -> Vec<El> {
     let second = match color {
         Coloring::Plain => None,
         Coloring::One(color) => Some(swatches(target, color, paint)),
-        Coloring::Levels(levels) => Some(steps(falls(target), levels, paint)),
+        Coloring::Levels(levels) => Some(step_row::steps(popup, (target, levels), paint)),
     };
     [mode_row(target, (color, changed), paint)]
         .into_iter()
@@ -123,33 +129,6 @@ fn swatches(target: Target, selected: sysbeat_core::Color, paint: Paint) -> El {
         .center_y()
         .child(spacer())
         .child(row().gap(space::S1).children(dots))
-}
-
-/// Spelled out, as only the file and plugins can change them.
-fn steps(below: bool, levels: Levels, paint: Paint) -> El {
-    let preposition = if below { "at" } else { "from" };
-    let mut steps: Vec<_> = levels.steps().to_vec();
-    if below {
-        steps.reverse();
-    }
-    let steps = steps.into_iter().enumerate().map(|(i, (at, color))| {
-        let name = match color {
-            // Only the first starts the line.
-            sysbeat_core::Color::Named(swatch) if i == 0 => swatch.name().to_owned(),
-            own => own.spelled(),
-        };
-        format!("{name} {preposition} {at}%")
-    });
-    let line = text(steps.collect::<Vec<_>>().join(", "))
-        .font(type_::LABEL)
-        .color(paint.theme.text_secondary);
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .radius(radius::SM)
-        .child(spacer())
-        .child(line.truncate().shrink())
 }
 
 #[cfg(test)]

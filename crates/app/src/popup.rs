@@ -13,6 +13,7 @@ use crate::profiles::{Pick, Profiles, When, Who};
 use crate::profiles_page::Ending;
 use crate::reorder::Lifted;
 use crate::settings::{Place, Settings};
+use crate::typed::Field;
 use crate::{
     catalog, default_style_page, limit_page, options_page, panel, plugins_page, profiles_page,
     settings_page, stats, style_page, top,
@@ -79,6 +80,9 @@ pub struct Popup {
     /// The label being typed for a module's gauge.
     pub label: TextEdit,
     pub confirming: Option<Ending>,
+    /// The small number field that is open, if any, and what is typed into it.
+    pub typing: Option<Field>,
+    pub typed: TextEdit,
     /// The menu bar or taskbar has no room for the gauges.
     pub no_room: bool,
     pub login: Login,
@@ -128,6 +132,8 @@ impl Popup {
             name: TextEdit::new(""),
             label: TextEdit::new(""),
             confirming: None,
+            typing: None,
+            typed: TextEdit::new(""),
             no_room: false,
             login: Login::default(),
             save_error: None,
@@ -227,6 +233,8 @@ impl Popup {
     }
 
     fn enter(&mut self, page: Page) {
+        // For the page that is left.
+        self.take_typed();
         self.page = page;
         self.lifted = None;
         self.confirming = None;
@@ -279,24 +287,24 @@ impl Popup {
         self.plugin_note = opened.err().map(|e| format!("Can't open the folder: {e}"));
     }
 
-    /// Copies a bundled plugin into the user's folder, to be changed there.
+    /// Makes a plugin based on a bundled one in the user's folder, to be changed there.
     pub fn customize(&mut self, name: &str) {
         let Some(folder) = catalog::plugin_folder(&self.profiles.prefs) else {
             return;
         };
-        let copied = sysbeat_plugins::customize(&folder, name).map_err(|e| e.to_string());
-        let opened = copied.and_then(|own| rune::open_path(&own).map_err(|e| e.to_string()));
+        let made = sysbeat_plugins::customize(&folder, name).map_err(|e| e.to_string());
+        let opened = made.and_then(|own| rune::open_path(&own).map_err(|e| e.to_string()));
         // The module is now the user's own, which only the settings lead to anew.
         let who = self.who();
         self.show(Page::Settings(who));
         self.go(Page::Plugins(who));
-        self.note_copy(opened);
+        self.note_customize(opened);
     }
 
     /// Without an error, what `find_plugins` just noted stays.
-    fn note_copy(&mut self, copied: Result<(), String>) {
-        if let Err(error) = copied {
-            self.plugin_note = Some(format!("Can't copy the plugin: {error}"));
+    fn note_customize(&mut self, opened: Result<(), String>) {
+        if let Err(error) = opened {
+            self.plugin_note = Some(format!("Can't customize the plugin: {error}"));
         }
     }
 
@@ -425,6 +433,7 @@ impl Popup {
 
     /// Nobody is looking any more.
     pub fn closed(&mut self) {
+        self.take_typed();
         self.monitor.look(View::Nothing);
         self.lifted = None;
         self.closed_at = Some(Instant::now());

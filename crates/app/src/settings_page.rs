@@ -3,10 +3,12 @@
 use std::time::Duration;
 
 use rune::tok::{radius, space, type_};
-use rune::{El, col, row, text};
+use rune::{El, col, row, spacer, text};
 use sysbeat_core::Module;
 
-use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch, switch_row};
+use crate::controls::{
+    Choices, ROW, Switch, button, choice_row, link_row, narrow_segments, switch, switch_row,
+};
 use crate::options_page::shown_command;
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
@@ -61,9 +63,7 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
         popup.change(|settings| settings.place = place);
     }))
     .children(popup.room_warning().map(|lines| warning(lines, paint)))
-    .child(choice_row(intervals, paint, |popup, interval| {
-        popup.change(|settings| settings.interval = interval);
-    }))
+    .child(interval_row(intervals, paint))
     .child(login_row(popup, paint))
     .child(link_row(
         ("Plugins", plugins_page::summary(&settings)),
@@ -77,6 +77,21 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
             .child(button("Quit Sysbeat", paint, Popup::quit).ml(-space::S2)),
     )
     .children(notes([&popup.login.note, &popup.save_error], paint))
+}
+
+/// Narrow, so that all of them fit beside the name.
+fn interval_row(intervals: Choices<Duration>, paint: Paint) -> El {
+    let label = intervals.label;
+    let segments = narrow_segments(intervals, paint, |popup, interval| {
+        popup.change(|settings| settings.interval = interval);
+    });
+    row()
+        .w_full()
+        .h(ROW)
+        .center_y()
+        .child(text(label).font(BODY).color(paint.theme.text))
+        .child(spacer())
+        .child(segments)
 }
 
 /// Whose settings these are, which leads to the other ones.

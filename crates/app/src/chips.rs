@@ -8,18 +8,23 @@ use crate::popup::{BODY, CONTENT_WIDTH, Paint, Popup};
 
 /// One of several switches in a row.
 pub struct Chip {
-    pub label: &'static str,
+    pub label: String,
     pub on: bool,
     pub press: Box<dyn Fn(&mut Popup) + Send + Sync>,
 }
 
 /// Any number of them can be on, so unlike the segments of a `choice_row` they stand apart.
 pub fn chip_row(label: &'static str, chips: Vec<Chip>, paint: Paint) -> El {
-    chip_line((label, label), chips, paint)
+    chip_line((label, label), (chips, None), paint)
+}
+
+/// The same with something else after the chips.
+pub fn chip_row_with(label: &'static str, chips: Vec<Chip>, last: Option<El>, paint: Paint) -> El {
+    chip_line((label, label), (chips, last), paint)
 }
 
 /// How many of the chips each row takes, so that all of them fit.
-pub fn chip_rows(labels: impl Iterator<Item = &'static str>) -> Vec<usize> {
+pub fn chip_rows<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut rows = Vec::new();
     let mut taken = 0.0;
     for label in labels {
@@ -51,19 +56,23 @@ pub fn chip_width(label: &str) -> f32 {
 
 /// Chips that may need several rows, of which the first says what they are.
 pub fn wrapped_chips(label: &'static str, chips: Vec<Chip>, paint: Paint) -> Vec<El> {
-    let rows = chip_rows(chips.iter().map(|chip| chip.label));
+    let rows = chip_rows(chips.iter().map(|chip| chip.label.as_str()));
     let mut chips = chips.into_iter();
     let rows = rows.into_iter().enumerate().map(|(i, count)| {
         let shown = if i == 0 { label } else { "" };
         let row = chips.by_ref().take(count).collect();
-        chip_line((shown, label), row, paint).key(format!("{label}-{i}"))
+        chip_line((shown, label), (row, None), paint).key(format!("{label}-{i}"))
     });
     rows.collect()
 }
 
-fn chip_line((shown, label): (&'static str, &'static str), chips: Vec<Chip>, paint: Paint) -> El {
+fn chip_line(
+    (shown, label): (&'static str, &'static str),
+    (chips, last): (Vec<Chip>, Option<El>),
+    paint: Paint,
+) -> El {
     let chips = chips.into_iter().map(|chip| {
-        let shape = segment(chip.label.to_owned(), chip.on, paint)
+        let shape = segment(chip.label.clone(), chip.on, paint)
             .role("switch")
             .label(format!("{label}: {}", chip.label))
             // Five of them share a row with their label.
@@ -84,5 +93,5 @@ fn chip_line((shown, label): (&'static str, &'static str), chips: Vec<Chip>, pai
         .center_y()
         .child(text(shown).font(BODY).color(paint.theme.text))
         .child(spacer())
-        .child(row().gap(space::S1).children(chips))
+        .child(row().gap(space::S1).children(chips).children(last))
 }

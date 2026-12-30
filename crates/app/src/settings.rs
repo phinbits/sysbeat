@@ -8,7 +8,7 @@ use crate::faces::Face;
 pub const HISTORY_WINDOW: Duration = Duration::from_secs(120);
 
 /// Seconds between samples to choose from.
-pub const INTERVALS: [u64; 4] = [1, 2, 3, 5];
+pub const INTERVALS: [u64; 5] = [1, 2, 3, 5, 10];
 
 /// Where the gauges are.
 #[derive(Clone, Copy, Debug, PartialEq)]

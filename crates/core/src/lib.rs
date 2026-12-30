@@ -29,7 +29,7 @@ mod rate;
 mod render;
 mod style;
 
-pub use alerts::{Alerts, Gauged};
+pub use alerts::{AlertAt, Alerts, Gauged};
 pub use battery::percent_on_battery;
 pub use color::{Color, Coloring, Levels, Swatch};
 pub use custom::{BarInfo, LABEL_CHARS, Label, MOST_BARS, MOST_OPTIONS, OptionInfo, Picked};

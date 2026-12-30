@@ -3,6 +3,7 @@
 use rune::{El, col, row, spacer};
 use sysbeat_core::Module;
 
+use crate::alert_row::alert_row;
 use crate::controls::{ROW, Switch, switch, switch_row};
 use crate::popup::{Page, Paint, Popup};
 use crate::reorder::{self, Item};
@@ -35,7 +36,7 @@ pub fn view(popup: &Popup, (module, slot): (Module, usize), paint: Paint) -> El 
         .child(shown)
         .child(own_rows::label_row(popup, (module, slot), paint))
         .child(options_page::style_row(&choice, slot, paint))
-        .children(options_page::alert_row(&choice, slot, paint))
+        .children(alert_row(popup, (&choice, slot), paint))
         .children(notes([&popup.alert_note, &popup.save_error], paint))
 }
 

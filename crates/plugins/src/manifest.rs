@@ -11,7 +11,7 @@ use crate::instances::{Instance, instances};
 use crate::runner::Runner;
 use crate::text::{shown, shown_text};
 use crate::uses::uses;
-use crate::{tools, usage};
+use crate::{based_on, tools, usage};
 
 const INTERVAL: u64 = 10;
 const LONGEST_INTERVAL: u64 = 24 * 60 * 60;
@@ -20,7 +20,7 @@ pub const LABEL: usize = 4;
 /// More belongs in a script.
 const COMMAND: usize = 300;
 /// Of the file, in bytes.
-const SIZE: u64 = 64 * 1024;
+pub const SIZE: u64 = 64 * 1024;
 /// Room in the gauge, in characters.
 const CHARS: std::ops::RangeInclusive<u64> = 3..=10;
 const CHAR_WIDTH: f32 = 6.5;
@@ -71,6 +71,7 @@ impl Manifest {
         if json.as_object().is_none() {
             return Err("plugin.json isn't an object".into());
         }
+        let json = based_on::resolve(json)?;
         let name = shown_text(&json, "name", NAME)?.ok_or("name is missing")?;
         let label = shown_text(&json, "label", LABEL)?;
         let interval = number(&json, "interval", 1..=LONGEST_INTERVAL)?.unwrap_or(INTERVAL);
@@ -122,11 +123,29 @@ impl Manifest {
 
     /// The least time between two runs, whatever asks for another.
     pub fn floor(&self) -> Duration {
+        self.usage_tool()
+            .map_or(Duration::ZERO, |_| usage::shortest())
+    }
+
+    /// How often the user can make it run at the most. Only the app's own usage commands go below
+    /// the interval their `plugin.json` says.
+    pub fn shortest(&self) -> Duration {
+        match self.usage_tool() {
+            Some(_) => self.floor(),
+            None => self.interval,
+        }
+    }
+
+    /// How long after a failed run the next one is at the earliest.
+    pub fn retry_after(&self) -> Duration {
+        self.usage_tool().map_or(Duration::ZERO, usage::retry_after)
+    }
+
+    /// The tool that the app's own usage command asks.
+    fn usage_tool(&self) -> Option<&str> {
         match &self.command[..] {
-            [own, mode, tool, ..] if own == tools::SELF && mode == usage::MODE => {
-                usage::shortest(tool)
-            }
-            _ => Duration::ZERO,
+            [own, mode, tool, ..] if own == tools::SELF && mode == usage::MODE => Some(tool),
+            _ => None,
         }
     }
 
@@ -149,6 +168,7 @@ impl Manifest {
             colors: self.colors,
             bars: Vec::leak(self.bar_infos()),
             every: Some(self.interval),
+            shortest: self.shortest(),
             options: Vec::leak(self.options.iter().map(Setting::info).collect()),
             uses: Box::leak(self.uses.iter().cloned().map(leak).collect()),
             command: Some(leak(display(&self.command))),
