@@ -3,18 +3,19 @@
 
 use std::time::Duration;
 
-use rune::tok::{radius, space};
+use rune::tok::space;
 use rune::{El, col, row, spacer, text, text_input};
 use sysbeat_core::{LABEL_CHARS, Module, OptionInfo};
 
 use crate::chips::chip_width;
 use crate::controls::{
-    Choices, NARROW, ROW, Switch, choice_row, narrow_segments, segment, segments, switch_row,
+    Choices, NARROW, ROW, Switch, choice_row, field_box, named_row, narrow_segments, segments,
+    switch_row,
 };
 use crate::faces::LONGEST;
 use crate::popup::{BODY, CONTENT_WIDTH, Paint, Popup};
 use crate::settings::Choice;
-use crate::typed::{self, Field};
+use crate::typed::{self, Field, OwnNumber};
 
 pub fn label_row(popup: &Popup, (module, slot): (Module, usize), paint: Paint) -> El {
     let theme = paint.theme;
@@ -28,21 +29,8 @@ pub fn label_row(popup: &Popup, (module, slot): (Module, usize), paint: Paint) -
         .color(theme.text)
         .on_edit(|popup: &mut Popup| &mut popup.label)
         .on_input_change(move |popup: &mut Popup, _| popup.relabel(module, slot));
-    let field = row()
-        .w(90.0)
-        .h(22.0)
-        .px(space::S2)
-        .center_y()
-        .radius(radius::SM)
-        .fill(theme.control_track)
-        .child(field);
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text("Label").font(BODY).color(theme.text))
-        .child(spacer())
-        .child(field)
+    let field = field_box(field, paint).w(90.0);
+    named_row(text("Label").font(BODY).color(theme.text), field)
 }
 
 /// Whether the choices don't fit beside the option's name.
@@ -96,8 +84,8 @@ fn option_row(choice: &Choice, (i, option): (usize, &'static OptionInfo), paint:
 /// How often the command runs, for a module that runs one: one of those offered, or typed.
 pub fn check_row(popup: &Popup, choice: &Choice, paint: Paint) -> Option<El> {
     let (module, usual) = (choice.module, choice.module.every?);
-    let offered = choice.intervals();
     let now = choice.every.unwrap_or(usual);
+    let offered = fitting(choice.intervals(), now);
     let own = (!offered.contains(&now)).then_some(now);
     let every = Choices {
         label: "Check every",
@@ -107,24 +95,43 @@ pub fn check_row(popup: &Popup, choice: &Choice, paint: Paint) -> Option<El> {
     let offered = narrow_segments(every, paint, move |popup, every| {
         pick_every(popup, module, every);
     });
-    let field = Field::Every(module);
-    let shown = own.map_or_else(|| "Other".to_owned(), short);
-    let minutes = own.map(|every| every.as_secs() / 60).filter(|m| *m > 0);
-    let other = segment(shown, own.is_some(), paint)
-        .min_w(NARROW)
-        .on_press(move |popup: &mut Popup| popup.type_into(field, minutes));
-    let name = "Minutes between two checks";
-    let other = typed::or_field(popup, (field, name, "min"), paint, other);
-    Some(
-        row()
-            .w_full()
-            .h(ROW)
-            // No gap: the spacer is all there is between, which the widest typed time needs.
-            .center_y()
-            .child(text("Check every").font(BODY).color(paint.theme.text))
-            .child(spacer())
-            .child(offered.child(other)),
-    )
+    // Only a time in whole minutes can stand in the field, which else would change it.
+    let seconds = own.map(|every| every.as_secs());
+    let minutes = seconds.filter(|s| *s >= 60 && s % 60 == 0).map(|s| s / 60);
+    let other = OwnNumber {
+        field: Field::Every(module),
+        name: "Minutes between two checks",
+        unit: "min",
+        shown: own.map(short),
+        now: minutes,
+        narrowest: NARROW,
+    };
+    let other = typed::own_number(popup, other, paint);
+    let name = text("Check every").font(BODY).color(paint.theme.text);
+    Some(named_row(name, offered.child(other)))
+}
+
+/// Of the check row, what its name and the frame of the segments leave for them.
+const SEGMENTS: f32 = CONTENT_WIDTH - 76.0;
+/// The widest a typed time is.
+const WIDEST: &str = "1439m";
+
+/// As many of the first of `all` as leave room for the time beside them.
+fn fitting(all: Vec<Duration>, now: Duration) -> Vec<Duration> {
+    // A time that was offered before, or only a file has, may be wider than a typed one.
+    let other = (!all.contains(&now)).then(|| segment_width(&short(now)));
+    let mut taken = other.unwrap_or(0.0).max(segment_width(WIDEST));
+    let fits = |every: &Duration| {
+        taken += segment_width(&short(*every));
+        taken <= SEGMENTS
+    };
+    all.into_iter().take_while(fits).collect()
+}
+
+/// About what a narrow segment with this time takes. Its digits are wider than a chip's estimate.
+fn segment_width(label: &str) -> f32 {
+    let width = |c: char| if c == 'm' { 10.0 } else { 7.5 };
+    (label.chars().map(width).sum::<f32>() + 8.0).max(NARROW)
 }
 
 /// Takes the minutes typed, or the nearest there can be.

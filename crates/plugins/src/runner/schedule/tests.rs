@@ -55,6 +55,37 @@ fn a_failure_is_tried_again_after_15_minutes_at_most() {
     assert!(wait(&next) < HOUR / 4 + Duration::from_secs(5));
 }
 
+/// The wait after a failure can be longer than the patience of the chosen interval.
+#[test]
+fn nobody_owes_an_answer_between_two_runs() {
+    let (_, mut runner) = started("between", r#"["./sysbeat-between-test"]"#);
+    first_end(&runner);
+    let said = read(&mut runner, Instant::now()).detail;
+    assert!(said.is_some());
+    let later = Instant::now() + HOUR * 10;
+    assert_eq!(read(&mut runner, later).detail, said);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_hangs_is_given_up_counted_from_its_start() {
+    let json = r#"{"name": "A", "command": ["sleep", "1000"], "interval": 1}"#;
+    let mut manifest = Manifest::parse(&std::env::temp_dir().join("stuck"), json)
+        .unwrap()
+        .remove(0);
+    manifest.folder = std::env::temp_dir();
+    let mut runner = Runner::start(&manifest);
+    let before = Instant::now();
+    runner.configure(Picked::default(), None);
+    eventually(&runner, |state| state.child.is_some());
+    let started = runner.shared.lock().heard_at;
+    assert!(started >= before);
+    let patience = runner.patience;
+    assert_eq!(read(&mut runner, started + patience).detail, None);
+    let late = started + patience + Duration::from_millis(1);
+    assert_eq!(read(&mut runner, late).detail.as_deref(), Some("No answer"));
+}
+
 #[test]
 fn a_clock_that_is_set_back_does_not_stop_the_runs() {
     let (_, runner) = started("set-back", r#"["./sysbeat-clock-test"]"#);

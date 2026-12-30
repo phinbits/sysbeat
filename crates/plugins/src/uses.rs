@@ -3,8 +3,8 @@
 use rune_json::Value;
 use sysbeat_core::{DASH, Module, Reading, Used};
 
-use crate::Found;
 use crate::declared::{entries, unique};
+use crate::{Found, KEY};
 
 const MOST: usize = 8;
 
@@ -38,7 +38,7 @@ pub fn drop_loops(found: &mut Found) {
         let Some(used) = module.uses.iter().find(|key| users.contains(key)) else {
             return true;
         };
-        let id = module.key.trim_start_matches("plugin.");
+        let id = module.key.strip_prefix(KEY).unwrap_or(module.key);
         let why = if *used == module.key {
             "it uses itself".to_owned()
         } else {

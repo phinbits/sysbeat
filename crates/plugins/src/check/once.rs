@@ -1,6 +1,6 @@
 //! One run of a command, the way the app starts it, until its first line.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::process::{ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::manifest::Manifest;
 use crate::process::Process;
 use crate::recent::Variables;
-use crate::runner::{LONGEST_LINE, command};
+use crate::runner::{command, next_line};
 use crate::text::shown;
 
 /// For a command to end by itself after its line, so that all it says on standard error is there.
@@ -93,25 +93,6 @@ fn first_line(output: Option<impl Read + Send + 'static>) -> Receiver<io::Result
         let _ = io::copy(&mut output, &mut io::sink());
     });
     lines
-}
-
-fn next_line(output: &mut impl BufRead) -> io::Result<Option<String>> {
-    loop {
-        let mut line = Vec::new();
-        let length = (&mut *output)
-            .take(LONGEST_LINE)
-            .read_until(b'\n', &mut line)?;
-        if length as u64 == LONGEST_LINE {
-            return Err(io::Error::other("its line is too long"));
-        }
-        if length == 0 {
-            return Ok(None);
-        }
-        let line = String::from_utf8_lossy(&line);
-        if !line.trim().is_empty() {
-            return Ok(Some(line.into_owned()));
-        }
-    }
 }
 
 /// Gathers the last bytes of `errors`. The channel closes at its end.

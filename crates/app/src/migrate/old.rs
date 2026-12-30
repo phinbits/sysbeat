@@ -1,9 +1,11 @@
 //! What the old values meant, and the same in the new ones.
 
-use sysbeat_core::{Coloring, Flags, Label, Module, Parts, Style, Unit, without_text};
+use sysbeat_core::{AlertAt, Coloring, Flags, Label, Module, Parts, Style, Unit, without_text};
 
 use crate::faces::Face;
-use crate::saved::choice::{BARS, COLOR, GAUGE, LABEL, LIMIT, PARTS, is_of_bar, key, parts};
+use crate::saved::choice::{
+    BARS, COLOR, GAUGE, LABEL, LIMIT, PARTS, alerts, is_of_bar, key, parts,
+};
 use crate::saved::{Values, get};
 use crate::settings::{Choice, Settings};
 
@@ -35,7 +37,7 @@ pub struct Old {
     parts: Option<Flags>,
     color: Option<Coloring>,
     label: Option<Label>,
-    alert: Option<Option<u8>>,
+    alert: Option<AlertAt>,
     gauge: Option<bool>,
 }
 
@@ -114,20 +116,13 @@ fn rising(old: &Old) -> Option<Coloring> {
     })
 }
 
-/// The alert limit saved as `saved`, if the module offers it. The old app had no others.
-fn offered(module: Module, saved: u64) -> Option<u8> {
-    let limits = module.alert.as_ref().map_or(&[][..], |alert| alert.limits);
-    limits.iter().copied().find(|l| u64::from(*l) == saved)
-}
-
 impl Old {
     pub fn read(module: Module, values: &Values) -> Self {
         let name = |name| key(module, name);
         let saved = values.get(&name(PARTS)).and_then(|v| parts(module, v));
-        let alert = get::<u64>(values, &name(LIMIT)).and_then(|saved| match saved {
-            0 => Some(None),
-            saved => offered(module, saved).map(Some),
-        });
+        // A plugin that gained bars may have left any form of it, not only those of the old app.
+        let alert = values.get(&name(LIMIT));
+        let alert = alert.and_then(|saved| alerts(module, saved));
         Self {
             module,
             parts: saved.map(|parts| parts.on),
@@ -162,7 +157,7 @@ impl Old {
                 .or_else(|| module.command.is_none().then(default)),
             color: self.color.or(Some(module.colors)),
             label: self.label.or(Some(Label::default())),
-            alert: self.alert.or(Some(None)),
+            alert: self.alert.or(Some(AlertAt::default())),
             gauge: self.gauge.or(Some(true)),
         }
     }
@@ -214,9 +209,7 @@ impl Old {
             let differs = module.seen(color) != module.seen(inherited.color);
             face.own.color = differs.then_some(color);
         }
-        face.alerts = self
-            .alert
-            .map_or(face.alerts, |level| level.into_iter().collect());
+        face.alerts = self.alert.unwrap_or(face.alerts);
         if let (true, Some(label)) = (first, self.label) {
             face.label = label;
             // The gauge was labelled after the plugin, whichever bar comes first now.

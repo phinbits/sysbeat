@@ -89,34 +89,30 @@ impl StyleValues {
 impl SharedStyle {
     /// An entry of `styles`.
     pub fn read(json: &Value) -> Result<Self, String> {
-        style(json)
-    }
-}
-
-fn style(json: &Value) -> Result<SharedStyle, String> {
-    let id = id(json, "a style")?;
-    let read = || {
-        let color = json
-            .get(COLORS)
-            .map(|value| colors(value).ok_or("colors isn't a color or a list of [percent, color]"));
-        let values = StyleValues {
-            parts: json.get(PARTS).map(parts).transpose()?,
-            label: word(json, LABEL_AT, (&LabelAt::ALL, LabelAt::key))?,
-            width: word(json, WIDTH, (&BarWidth::ALL, BarWidth::key))?,
-            backing: word(json, BOX, (&Backing::ALL, Backing::key))?,
-            corners: word(json, CORNERS, (&Corners::ALL, Corners::key))?,
-            limits: word(json, LIMITS, (&Limits::ALL, Limits::key))?,
-            color: color.transpose()?,
+        let id = id(json, "a style")?;
+        let read = || {
+            let color = json.get(COLORS).map(|value| {
+                colors(value).ok_or("colors isn't a color or a list of [percent, color]")
+            });
+            let values = StyleValues {
+                parts: json.get(PARTS).map(parts).transpose()?,
+                label: word(json, LABEL_AT, (&LabelAt::ALL, LabelAt::key))?,
+                width: word(json, WIDTH, (&BarWidth::ALL, BarWidth::key))?,
+                backing: word(json, BOX, (&Backing::ALL, Backing::key))?,
+                corners: word(json, CORNERS, (&Corners::ALL, Corners::key))?,
+                limits: word(json, LIMITS, (&Limits::ALL, Limits::key))?,
+                color: color.transpose()?,
+            };
+            if values == StyleValues::default() {
+                return Err("it sets nothing".to_owned());
+            }
+            Ok(Self {
+                name: name(json, "it", NAME)?,
+                values,
+            })
         };
-        if values == StyleValues::default() {
-            return Err("it sets nothing".to_owned());
-        }
-        Ok(SharedStyle {
-            name: name(json, "it", NAME)?,
-            values,
-        })
-    };
-    read().map_err(|why| format!("style {id}: {why}"))
+        read().map_err(|why| format!("style {id}: {why}"))
+    }
 }
 
 /// The one of `all` whose key stands under `name`.

@@ -47,6 +47,55 @@ fn a_folder_without_a_plugin_is_a_problem() {
 }
 
 #[test]
+fn the_skill_looks_for_words_that_the_program_has() {
+    let skill = include_str!("../../../../skills/sysbeat-plugin/SKILL.md");
+    let words = skill.split("grep -aq \"").nth(1).unwrap();
+    let words = words.split('"').next().unwrap();
+    assert!(USAGE.contains(words), "{words}");
+    assert_eq!(skill.matches(words).count(), 2, "also for Windows");
+}
+
+#[test]
+fn a_folder_goes_by_its_name_on_the_disk() {
+    let plugins = Plugins::new("case");
+    let json = r#"{"name": "A", "command": ["a"], "uses": ["plugin.weather"]}"#;
+    plugins.write("weather", FILE, json);
+    let typed = plugins.0.join("Weather");
+    // Only a disk that ignores case has it by that name too.
+    if typed.exists() {
+        let (ok, out) = checked(&typed, PATIENCE);
+        assert!(!ok);
+        has(&out, "problem: Plugin weather: it uses itself");
+    }
+}
+
+#[test]
+fn a_failed_check_of_usage_has_only_known_keys() {
+    let said = |command: &str| {
+        let json = format!(r#"{{"name": "A", "command": {command}, "percent": true}}"#);
+        let manifest = Manifest::parse(Path::new("/own/a"), &json)
+            .unwrap()
+            .remove(0);
+        let line = crate::usage::failure("Sign in".into());
+        let line = rune_json::to_string(&line).unwrap();
+        let mut out = Vec::new();
+        let mut report = Report {
+            out: &mut out,
+            problems: 0,
+        };
+        reading::say(&manifest, module(manifest.clone()), (&line, &mut report));
+        assert_eq!(report.problems, 1);
+        String::from_utf8(out).unwrap()
+    };
+    assert!(!said(r#"["sysbeat", "usage", "codex"]"#).contains("warning"));
+    let other = said(r#"["./run.sh"]"#);
+    has(
+        &other,
+        "warning: the unknown key \"failed\" in the output is ignored",
+    );
+}
+
+#[test]
 fn a_bad_manifest_is_said_as_the_app_says_it() {
     let plugins = Plugins::new("bad");
     let json = r#"{"name": "A", "comand": ["a"],
@@ -187,6 +236,25 @@ printf '{"percent": 7, "detail": "%s", "bars": {"a": 12.4, "b": null}, "lines": 
             &out,
             "warning: the unknown key \"detial\" in the output is ignored",
         );
+    }
+
+    #[test]
+    fn a_percentage_that_never_comes_is_a_warning() {
+        let plugins = Plugins::new("bare");
+        let warning = "warning: percent is true, but the output has no percent";
+        for (more, line, warned) in [
+            (r#", "percent": true"#, r#"{"value": "42%"}"#, true),
+            (
+                r#", "percent": true"#,
+                r#"{"value": "x", "percent": 42}"#,
+                false,
+            ),
+            ("", r#"{"value": "42%"}"#, false),
+        ] {
+            let script = format!("echo '{line}'");
+            let (ok, out) = checked(&plugin(&plugins, more, &script), PATIENCE);
+            assert!(ok && out.contains(warning) == warned, "{line}: {out}");
+        }
     }
 
     #[test]

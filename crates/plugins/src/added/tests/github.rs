@@ -139,7 +139,7 @@ fn the_link_says_which_version_is_taken() {
     let gone = version(&fake, "github.com/alice/router/tree/gone").unwrap_err();
     assert_eq!(
         gone,
-        "GitHub has no public repo there with a branch or tag gone"
+        "GitHub has no public repo there with a branch, tag or commit gone"
     );
     fake.tag = None;
     fake.asked.borrow_mut().clear();
@@ -149,6 +149,71 @@ fn the_link_says_which_version_is_taken() {
         asked[1].ends_with("/commits/HEAD?per_page=1"),
         "the default branch"
     );
+}
+
+/// GitHub serves both under the address of the repo.
+#[test]
+fn a_commit_counts_only_as_part_of_the_default_branch() {
+    let fake = Fake::new(&[]);
+    let version = |at: &str| {
+        let link = Link::parse(&format!("{LINK}/tree/{at}")).unwrap();
+        super::super::github::version(&fake, &link)
+    };
+    for at in [COMMIT, &COMMIT[..7]] {
+        let (found, tree) = version(at).unwrap();
+        assert_eq!((found.commit.as_str(), found.tag), (COMMIT, None), "{at}");
+        assert_eq!(tree, TREE);
+    }
+    let why = version(FORK).unwrap_err();
+    assert!(
+        why.contains("isn't part of the repo's default branch"),
+        "{why}"
+    );
+    fake.asked.borrow_mut().clear();
+    version("main").unwrap();
+    assert_eq!(fake.asked.borrow().len(), 2, "a branch costs nothing more");
+}
+
+#[test]
+fn a_release_without_its_tag_is_not_a_missing_repo() {
+    struct Released;
+    impl Fetch for Released {
+        fn ask(&self, url: &str) -> Result<(u16, String), String> {
+            Ok(if url.ends_with("/releases/latest") {
+                (200, r#"{"tag_name": "v9"}"#.into())
+            } else {
+                (422, "{}".into())
+            })
+        }
+        fn download(&self, _: &[String], _: &Path) -> Result<(), String> {
+            panic!("nothing to download");
+        }
+    }
+    let link = Link::parse(LINK).unwrap();
+    let why = super::super::github::version(&Released, &link).unwrap_err();
+    assert_eq!(why, "Its latest release has no tag v9");
+}
+
+#[test]
+fn files_that_act_when_their_folder_is_opened_are_refused() {
+    for path in [
+        "x.url",
+        "docs/X.SCF",
+        "x.lnk",
+        "x.library-ms",
+        "x.searchConnector-ms",
+        "icons/Desktop.ini",
+        "autorun.inf",
+    ] {
+        let why = refused(&Fake::new(&[("sysbeat.json", PLUGIN), (path, "")]), LINK);
+        assert!(
+            why.starts_with("It has a file that can act"),
+            "{path}: {why}"
+        );
+    }
+    let place = Place::new();
+    let fine = Fake::new(&[("sysbeat.json", PLUGIN), ("url", ""), ("a.url.sh", "")]);
+    place.add(&fine, &mut Records::new()).unwrap();
 }
 
 #[test]
@@ -187,15 +252,29 @@ fn answers_of_github_are_checked() {
 #[test]
 #[ignore = "needs the network"]
 fn the_real_github_answers_as_expected() {
-    use super::super::github::{Entry, version};
+    use super::super::github::{Entry, repo_id, version};
     let link = Link::parse("github.com/octocat/Hello-World").unwrap();
     let (found, tree) = version(&Curl, &link).unwrap();
     assert_eq!(found.commit, "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d");
     assert_eq!((found.tag, found.date.as_str()), (None, "2012-03-06"));
     let branch = Link::parse("github.com/octocat/Hello-World/tree/master").unwrap();
     assert_eq!(version(&Curl, &branch).unwrap().0.commit, found.commit);
+    assert_eq!(repo_id(&Curl, &link), Ok(1_296_269));
+    let linux = |at: &str| {
+        let link = Link::parse(&format!("github.com/torvalds/linux/tree/{at}")).unwrap();
+        version(&Curl, &link).map(|(found, _)| found.commit)
+    };
+    let own = "830b3c68c1fb1e9176028d02ef86f3cf76aa2476";
+    assert_eq!(linux(own).as_deref(), Ok(own));
+    assert_eq!(linux(&own[..12]).as_deref(), Ok(own));
+    // Of a fork.
+    let why = linux("b4061a10fc29010a610ff2b5b20160d7335e69bf").unwrap_err();
+    assert!(
+        why.contains("isn't part of the repo's default branch"),
+        "{why}"
+    );
     let tree = Curl
-        .ask(&link.api(&format!("git/trees/{tree}?recursive=1")))
+        .ask(&link.api(&format!("/git/trees/{tree}?recursive=1")))
         .unwrap();
     assert!(tree.0 == 200 && tree.1.contains(r#""truncated": false"#));
     let why = super::super::github::files(&Curl, &link, &found.commit).unwrap_err();

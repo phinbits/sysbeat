@@ -2,13 +2,14 @@
 //! touches nothing here: what it brought is put into place on this one, where nothing else can look at
 //! a plugin that is half replaced.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use rune::{AppHandle, TextEdit};
 use sysbeat_core::Module;
-use sysbeat_plugins::{Answer, Curl, Link, Ready, Request, plugin_of};
+use sysbeat_plugins::{Answer, Curl, Link, Ready, Request};
 
-use crate::catalog;
+use crate::catalog::{self, is_of};
 use crate::popup::Popup;
 use crate::profiles_page::Ending;
 
@@ -56,11 +57,12 @@ impl Popup {
     fn start_adding(&mut self) -> Result<(), String> {
         let link = Link::parse(&self.link.text)?;
         let plugins = catalog::plugin_folder(&self.profiles.prefs).ok_or("No plugins folder")?;
+        // With the folder deleted as a whole, nothing else says that its plugins are gone.
+        std::fs::create_dir_all(&plugins).map_err(|e| format!("Plugins folder: {e}"))?;
         self.forget_gone();
         let records = catalog::records(&self.profiles.prefs);
         if let Some((folder, _)) = records.iter().find(|(_, a)| a.link.is_same(&link)) {
-            let known = self.plugins.iter().find(|p| p.id == folder);
-            let name = known.map_or(folder, |plugin| &plugin.name);
+            let name = self.plugin(folder).map_or(folder, |plugin| &plugin.name);
             return Err(format!("That plugin is here already: {name}"));
         }
         let name = sysbeat_plugins::folder_name(&plugins, &link, &records)?;
@@ -73,6 +75,8 @@ impl Popup {
     }
 
     pub fn update_plugin(&mut self, id: &'static str) {
+        // What is removed after it isn't what was asked about.
+        self.confirming = None;
         if let Err(why) = self.start_update(id) {
             self.note = Some((Some(id), why));
         }
@@ -85,7 +89,7 @@ impl Popup {
         let request = Request {
             link: added.link.clone(),
             name: id.to_owned(),
-            known: Some(added.version.commit.clone()),
+            known: Some(added.clone()),
         };
         self.start(Job::Update(id), request, plugins)
     }
@@ -118,8 +122,7 @@ impl Popup {
     /// Nothing was changed, also not what the user may have changed on purpose.
     fn up_to_date(&mut self, job: Job) -> String {
         self.find_plugins();
-        let changed = |p: &sysbeat_plugins::Plugin| Job::Update(p.id) == job && p.changed;
-        if self.plugins.iter().any(changed) {
+        if matches!(job, Job::Update(id) if self.plugin(id).is_some_and(|p| p.changed)) {
             return "Up to date, but its files changed. Remove and add it to get them back.".into();
         }
         "Up to date".into()
@@ -141,9 +144,12 @@ impl Popup {
             return Err(why);
         }
         self.linking = false;
-        self.find_plugins();
-        let name = self.plugins.iter().find(|p| p.id == id);
+        let problems = self.find_plugins();
+        let name = self.plugin(&id);
         let name = name.map_or(id.clone(), |plugin| plugin.name.clone());
+        if let Some(why) = self.left_out(&id, &problems) {
+            return Ok(format!("Added {name}, but it can't be used: {why}"));
+        }
         Ok(if self.modules_of(&id).is_empty() {
             format!("Added {name}. Its styles are under Default style.")
         } else {
@@ -157,19 +163,20 @@ impl Popup {
         let old = records.get(id).ok_or(GONE)?.clone();
         self.stop_plugin(id)?;
         if let Err(why) = ready.replace(&plugins, &old) {
-            // The old version goes on.
-            self.apply();
+            self.go_on();
             return Err(why);
         }
-        self.profiles
-            .forbid(|module| plugin_of(module.key) == Some(id));
+        self.profiles.forbid(|module| is_of(module.key, id));
         let version = ready.added().version();
         records.insert(id.to_owned(), ready.added().clone());
         if let Err(error) = catalog::keep_records(&mut self.profiles.prefs, &records) {
             eprintln!("sysbeat: added plugins: {error}");
         }
         self.save();
-        self.find_plugins();
+        let problems = self.find_plugins();
+        if let Some(why) = self.left_out(id, &problems) {
+            return Ok(format!("Updated to {version}, but it can't be used: {why}"));
+        }
         Ok(if self.modules_of(id).is_empty() {
             format!("Updated to {version}")
         } else {
@@ -177,11 +184,30 @@ impl Popup {
         })
     }
 
+    /// Why nothing of the plugin in this folder can be used, if that is so.
+    fn left_out(&self, id: &str, problems: &[String]) -> Option<String> {
+        let styles = self.plugin(id).is_some_and(|p| !p.styles.is_empty());
+        if styles || !self.modules_of(id).is_empty() {
+            return None;
+        }
+        // "Plugin folder: why", or "Plugin folder.id: why" for one of its modules.
+        let mut about = problems
+            .iter()
+            .filter_map(|p| p.strip_prefix("Plugin ")?.split_once(": "));
+        let own = about.find(|(of, _)| of.split('.').next() == Some(id));
+        own.map(|(_, why)| why.to_owned())
+    }
+
+    /// The old version goes on, as far as its files are still what was allowed.
+    fn go_on(&mut self) {
+        self.find_plugins();
+        self.apply();
+    }
+
     /// Nothing of it runs once this returned well.
     fn stop_plugin(&mut self, id: &str) -> Result<(), String> {
-        let stopped = self.monitor.take_away(|m| plugin_of(m.key) == Some(id));
-        if !stopped {
-            self.apply();
+        if !self.monitor.take_away(|m| is_of(m.key, id)) {
+            self.go_on();
             return Err("It is still running. Try again.".into());
         }
         Ok(())
@@ -204,11 +230,10 @@ impl Popup {
         let plugins = catalog::plugin_folder(&self.profiles.prefs).ok_or("No plugins folder")?;
         self.stop_plugin(id)?;
         if let Err(why) = sysbeat_plugins::remove(&plugins, id) {
-            self.apply();
+            self.go_on();
             return Err(why);
         }
-        self.profiles
-            .forbid(|module| plugin_of(module.key) == Some(id));
+        self.profiles.forbid(|module| is_of(module.key, id));
         if let Err(error) = catalog::forget(&mut self.profiles.prefs, id) {
             eprintln!("sysbeat: added plugins: {error}");
         }
@@ -220,17 +245,23 @@ impl Popup {
 
     pub fn modules_of(&self, id: &str) -> Vec<Module> {
         let all = self.settings.modules.iter().map(|c| c.module);
-        all.filter(|m| plugin_of(m.key) == Some(id)).collect()
+        all.filter(|m| is_of(m.key, id)).collect()
     }
 
-    /// Those whose folder the user deleted. Another one put there later isn't from the same place.
+    /// Forgets those whose folder the user deleted: another one put there later isn't from the same
+    /// place. A folder that only can't be looked at isn't deleted.
     pub fn forget_gone(&mut self) {
         let Some(plugins) = catalog::plugin_folder(&self.profiles.prefs) else {
             return;
         };
         let mut records = catalog::records(&self.profiles.prefs);
         let count = records.len();
-        records.retain(|id, _| plugins.join(id).symlink_metadata().is_ok());
+        let is_deleted = |id: &str| {
+            let about = plugins.join(id).symlink_metadata();
+            about.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        };
+        // Without the plugins folder, none of them is known to be.
+        records.retain(|id, _| !plugins.is_dir() || !is_deleted(id));
         if records.len() == count {
             return;
         }

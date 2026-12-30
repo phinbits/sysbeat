@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufReader, Read};
 use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -12,10 +12,11 @@ use crate::recent::{self, News, Variables};
 use crate::{declared, tools, uses};
 
 mod input;
+mod line;
 mod schedule;
 
-/// Longer than any sensible line.
-pub(crate) const LONGEST_LINE: u64 = 64 * 1024;
+pub(crate) use line::next_line;
+
 /// How many intervals may pass without a line before the command counts as stuck.
 const PATIENCE: u32 = 3;
 /// For a slow start on top of that.
@@ -55,6 +56,7 @@ struct State {
     news: Option<News>,
     /// The same of the current run, or else of the one before. It is remembered when that ends.
     last: Option<News>,
+    /// When the run said something last, or else when it started or got something new.
     heard_at: Instant,
     /// The process, while it runs.
     child: Option<Process>,
@@ -121,14 +123,7 @@ impl Meter for Runner {
     fn read(&mut self, ask: Ask) -> io::Result<Reading> {
         let mut state = self.shared.lock();
         if std::mem::take(&mut state.resting) {
-            // No run was started meanwhile, so none is late.
-            if state.child.is_none() {
-                state.heard_at = ask.now;
-            }
             self.shared.stop.notify_all();
-        }
-        if self.wants_input && state.input.is_none() {
-            state.heard_at = ask.now;
         }
         match state.news.take() {
             Some(news) => {
@@ -205,13 +200,14 @@ impl State {
         let mut child = Process::start(&mut command(manifest, options)?)?;
         let pipes = (child.output(), child.input());
         self.answered = false;
+        self.heard_at = Instant::now();
         self.child = Some(child);
         Ok(pipes)
     }
 
-    /// A command that answered what it was given may wait for something new, however long.
+    /// Only a run does. One that answered what it was given may wait for something new, however long.
     fn owes_a_line(&self) -> bool {
-        self.input.is_none() || !self.answered || self.child.is_none()
+        self.child.is_some() && (self.input.is_none() || !self.answered)
     }
 
     /// The thread still collects the process.
@@ -303,25 +299,13 @@ impl Shared {
     fn listen(&self, manifest: &Manifest, output: impl Read) -> io::Result<bool> {
         let mut output = BufReader::new(output);
         let mut heard = false;
-        loop {
-            let mut line = Vec::new();
-            let length = (&mut output)
-                .take(LONGEST_LINE)
-                .read_until(b'\n', &mut line)?;
-            if length as u64 == LONGEST_LINE {
-                return Err(io::Error::other("its line is too long"));
-            }
-            if length == 0 {
-                return Ok(heard);
-            }
-            let line = String::from_utf8_lossy(&line);
-            if !line.trim().is_empty() {
-                heard = true;
-                self.tell(manifest, Ok(line.into_owned()));
-                let state = self.lock();
-                drop(self.stop.wait_timeout_while(state, BREATH, |s| !s.stopped));
-            }
+        while let Some(line) = next_line(&mut output)? {
+            heard = true;
+            self.tell(manifest, Ok(line));
+            let state = self.lock();
+            drop(self.stop.wait_timeout_while(state, BREATH, |s| !s.stopped));
         }
+        Ok(heard)
     }
 
     fn tell(&self, manifest: &Manifest, news: News) {

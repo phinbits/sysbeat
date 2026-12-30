@@ -178,3 +178,16 @@ fn a_typed_check_time_is_held_to_what_the_plugin_allows() {
     enter(&mut runtime, "24h", "15");
     assert_eq!(every(&runtime), None, "as the plugin says");
 }
+
+#[test]
+fn opening_the_time_field_changes_nothing() {
+    let mut popup = runtime("options-limits").state;
+    let usage = popup.settings.modules.last().unwrap().module;
+    let odd = Some(Duration::from_secs(400));
+    popup.change(|settings| settings.set(usage, |c| c.every = odd));
+    let mut runtime = shown(popup);
+    press(&mut runtime, "400s");
+    press(&mut runtime, "Always");
+    assert_eq!(runtime.state.typing, None);
+    assert_eq!(saved(&runtime).choice(usage).every, odd);
+}

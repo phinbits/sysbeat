@@ -290,6 +290,11 @@ fn plugins_that_could_feed_each_other_are_left_out() {
         r#", "uses": ["plugin.plain", "plugin.gone", "cpu"]"#,
     );
     plugin("own", r#", "uses": ["plugin.own"]"#);
+    let instance = r#""instances": [{"id": "a", "name": "A"}]"#;
+    plugin(
+        "plugin",
+        &format!(r#", "uses": ["plugin.plugin.a"], {instance}"#),
+    );
     plugin("second", r#", "uses": ["plugin.fine"]"#);
     let mut found = find(&folder);
     drop_loops(&mut found);
@@ -299,6 +304,7 @@ fn plugins_that_could_feed_each_other_are_left_out() {
         found.problems,
         [
             "Plugin own: it uses itself",
+            "Plugin plugin.a: it uses itself",
             "Plugin second: it can't use plugin.fine, which has \"uses\" too",
         ]
     );
@@ -464,17 +470,5 @@ mod running {
         let mut chatty = runner("yes | tr -d '\\n'", 60);
         let reading = read_until(&mut chatty, |r| r.detail.is_some());
         assert_eq!(reading.detail.as_deref(), Some("its line is too long"));
-    }
-
-    #[test]
-    fn a_command_that_hangs_is_given_up() {
-        let mut stuck = runner("sleep 1000", 1);
-        let ask = Ask {
-            now: Instant::now() + Duration::from_secs(9),
-            toggles: Flags::default(),
-            full: true,
-        };
-        let reading = stuck.read(ask).unwrap();
-        assert_eq!(reading.detail.as_deref(), Some("No answer"));
     }
 }

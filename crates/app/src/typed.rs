@@ -1,10 +1,11 @@
 //! The one small number field. It takes the place of the segment, chip or number that it sets, so
 //! that no page gets longer.
 
-use rune::tok::{radius, space, type_};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text_input};
+use rune::tok::{space, type_};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, text_input};
 use sysbeat_core::Module;
 
+use crate::controls::{field_box, segment};
 use crate::faces::Target;
 use crate::popup::{Paint, Popup};
 use crate::profiles::When;
@@ -55,6 +56,30 @@ impl Popup {
     }
 }
 
+/// A number beside those offered, for one of the user's own.
+pub struct OwnNumber {
+    pub field: Field,
+    /// What the field says its number is for.
+    pub name: &'static str,
+    pub unit: &'static str,
+    /// The one in use, unless one of those offered is.
+    pub shown: Option<String>,
+    /// What the field opens with.
+    pub now: Option<u64>,
+    pub narrowest: f32,
+}
+
+/// The segment that shows it, or says "Other", and opens the field.
+pub fn own_number(popup: &Popup, own: OwnNumber, paint: Paint) -> El {
+    let (field, now) = (own.field, own.now);
+    let on = own.shown.is_some();
+    let shown = own.shown.unwrap_or_else(|| "Other".to_owned());
+    let closed = segment(shown, on, paint)
+        .min_w(own.narrowest)
+        .on_press(move |popup: &mut Popup| popup.type_into(field, now));
+    or_field(popup, (field, own.name, own.unit), paint, closed)
+}
+
 /// `closed`, or the field in its place while `field` is typed into.
 pub fn or_field(
     popup: &Popup,
@@ -82,14 +107,10 @@ pub fn or_field(
                 popup.take_typed();
             }
         });
-    row()
+    field_box(input, paint)
         .key("typed-box")
         .w(40.0)
-        .h(22.0)
         .px(space::S1)
-        .center_y()
-        .radius(radius::SM)
-        .fill(theme.control_track)
         .border(1.0, paint.accent)
         // Before the field, which would only leave on Escape, and so take what is typed.
         .on_key_preview(|popup: &mut Popup, event: &KeyEvent, _: &mut Tx| {
@@ -99,5 +120,4 @@ pub fn or_field(
             }
             escape
         })
-        .child(input)
 }

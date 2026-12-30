@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use rune::tok::{radius, space, type_};
-use rune::{El, col, row, spacer, text};
+use rune::{El, col, row, text};
 use sysbeat_core::Module;
 
 use crate::controls::{
-    Choices, ROW, Switch, button, choice_row, link_row, narrow_segments, switch, switch_row,
+    Choices, ROW, Switch, button, choice_row, link_row, named_row, narrow_segments, switch,
+    switch_row,
 };
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
@@ -84,13 +85,7 @@ fn interval_row(intervals: Choices<Duration>, paint: Paint) -> El {
     let segments = narrow_segments(intervals, paint, |popup, interval| {
         popup.change(|settings| settings.interval = interval);
     });
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text(label).font(BODY).color(paint.theme.text))
-        .child(spacer())
-        .child(segments)
+    named_row(text(label).font(BODY).color(paint.theme.text), segments)
 }
 
 /// Whose settings these are, which leads to the other ones.

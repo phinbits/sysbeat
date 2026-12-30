@@ -34,6 +34,8 @@ pub struct State {
     pub requests: u64,
     /// The last of them that the thread has acted on. `None` while it doesn't run.
     pub answered: Option<u64>,
+    /// How long `take_away` waits for the thread.
+    pub patience: Duration,
     pub run: Run,
 }
 
@@ -100,6 +102,7 @@ impl Monitor {
             data: HashMap::new(),
             requests: 0,
             answered: None,
+            patience: Duration::from_secs(2),
             run: Run::On,
         });
         Self(Arc::new(Shared {
@@ -108,6 +111,7 @@ impl Monitor {
         }))
     }
 
+    #[cfg(test)]
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
     }
@@ -218,12 +222,11 @@ impl Monitor {
     /// Takes modules away until the next `apply`, and waits until nothing of them runs any more.
     /// Returns whether that is so.
     pub fn take_away(&self, is_one: impl Fn(Module) -> bool) -> bool {
-        const PATIENCE: Duration = Duration::from_secs(2);
         self.ask(|state| state.settings.modules.retain(|c| !is_one(c.module)));
         let state = self.lock();
-        let asked = state.requests;
+        let (asked, patience) = (state.requests, state.patience);
         let running = |state: &mut State| state.answered.is_some_and(|done| done < asked);
-        let waited = self.0.changed.wait_timeout_while(state, PATIENCE, running);
+        let waited = self.0.changed.wait_timeout_while(state, patience, running);
         !waited.unwrap_or_else(PoisonError::into_inner).1.timed_out()
     }
 

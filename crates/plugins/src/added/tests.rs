@@ -10,6 +10,8 @@ mod placing;
 
 const COMMIT: &str = "3f2a91c0000000000000000000000000000000aa";
 const LATER: &str = "bbbbbbb0000000000000000000000000000000bb";
+/// One that only a fork has.
+const FORK: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const TREE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const PLUGIN: &str = r#"{"name": "Router", "command": ["./usage.sh"]}"#;
 
@@ -17,6 +19,7 @@ const PLUGIN: &str = r#"{"name": "Router", "command": ["./usage.sh"]}"#;
 struct Fake {
     commit: Cell<&'static str>,
     tag: Option<&'static str>,
+    repo_id: Cell<u64>,
     /// Each file's path, mode and text.
     files: RefCell<Vec<(String, &'static str, String)>>,
     truncated: bool,
@@ -38,6 +41,7 @@ impl Fake {
         Self {
             commit: Cell::new(COMMIT),
             tag: Some("v1.2"),
+            repo_id: Cell::new(7),
             files: RefCell::new(files.collect()),
             truncated: false,
             broken: None,
@@ -74,7 +78,7 @@ impl Fetch for Fake {
     fn ask(&self, url: &str) -> Result<(u16, String), String> {
         self.asked.borrow_mut().push(url.to_owned());
         let rest = url.strip_prefix("https://api.github.com/repos/").unwrap();
-        let rest = rest.splitn(3, '/').nth(2).unwrap();
+        let rest = rest.splitn(3, '/').nth(2).unwrap_or_default();
         let commit = || {
             let commit = self.commit.get();
             format!(
@@ -85,11 +89,23 @@ impl Fetch for Fake {
         let tag = self
             .tag
             .map(|tag| format!("commits/tags%2F{tag}?per_page=1"));
+        if let Some(at) = rest.strip_prefix("compare/HEAD...") {
+            let at = at.strip_suffix("?per_page=1&page=2").unwrap();
+            let status = match at {
+                FORK => "diverged",
+                at if at.len() >= 7 && self.commit.get().starts_with(at) => "identical",
+                _ => return Ok((404, "{}".into())),
+            };
+            let base = commit();
+            let json = format!(r#"{{"status": "{status}", "merge_base_commit": {base}}}"#);
+            return Ok((200, json));
+        }
         Ok(match (rest, self.tag) {
+            ("", _) => (200, format!(r#"{{"id": {}}}"#, self.repo_id.get())),
             ("releases/latest", Some(tag)) => (200, format!(r#"{{"tag_name": "{tag}"}}"#)),
             ("releases/latest", None) => (404, "{}".into()),
             (rest, _) if tag.as_deref() == Some(rest) => (200, commit()),
-            ("commits/HEAD?per_page=1" | "commits/main?per_page=1", _) => (200, commit()),
+            ("commits/HEAD?per_page=1" | "commits/heads%2Fmain?per_page=1", _) => (200, commit()),
             (rest, _) if rest.starts_with("commits/") => (422, "{}".into()),
             (rest, _) if rest.starts_with("git/trees/") => (200, self.tree()),
             other => panic!("{other:?}"),
@@ -183,7 +199,7 @@ impl Place {
         let request = Request {
             link: old.link.clone(),
             name: NAME.to_owned(),
-            known: Some(old.version.commit.clone()),
+            known: Some(old.clone()),
         };
         let Answer::Ready(ready) = download(fake, &self.plugins(), &request)? else {
             return Ok(false);
@@ -271,6 +287,7 @@ fn a_version_is_the_tag_or_the_date_beside_the_short_hash() {
     let version = |tag: Option<&str>| {
         let added = Added {
             link: Link::parse("github.com/alice/router/tree/main/my%20router").unwrap(),
+            repo_id: None,
             version: Version {
                 commit: COMMIT.to_owned(),
                 tag: tag.map(str::to_owned),
@@ -306,6 +323,7 @@ fn records_read_back_and_unusable_ones_are_left_out() {
         ("sysbeat.json", "../sysbeat.json"),
         (COMMIT, "main"),
         ("github.com", "example.com"),
+        (r#""repo_id":7"#, r#""repo_id":"x""#),
     ] {
         let saved = rune_json::to_string(&records_json(&records)).unwrap();
         assert!(saved.contains(from), "{saved}");

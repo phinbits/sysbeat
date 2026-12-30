@@ -361,3 +361,25 @@ fn the_picked_profile_stays_picked() {
     let again = Profiles::load(first.prefs, &modules());
     assert_eq!(again.pick, Pick::Always(Some(4)));
 }
+
+#[test]
+fn alerts_of_a_plugin_that_gains_bars_are_kept_in_any_form() {
+    for (saved, levels) in [("85", &[85][..]), ("[70, 80, 85]", &[70, 80, 85])] {
+        let file = format!(r#"{{"style_version": 2, "plugin.claude_alert_percent": {saved}}}"#);
+        let mut old = prefs(&file);
+        let profiles = format!(
+            r#"[{{"id": 1, "name": "Desk", "when": "picked", "changes": {{
+                "plugin.claude_alert_percent": {saved}}}}}]"#
+        );
+        old.set(LIST, &parse_owned(&profiles).unwrap()).unwrap();
+        old.set("plugin.claude_alert_percent", &0u64).unwrap();
+        let loaded = Profiles::load(old, &modules());
+        let desk = loaded.settings(Some(1)).choice(PLUGIN);
+        let expected = AlertAt::from_iter(levels.iter().copied());
+        assert_eq!(desk.faces[0].alerts, expected, "profile {saved}");
+
+        let loaded = Profiles::load(prefs(&file), &modules());
+        let normal = loaded.normal.choice(PLUGIN);
+        assert_eq!(normal.faces[0].alerts, expected, "{saved}");
+    }
+}

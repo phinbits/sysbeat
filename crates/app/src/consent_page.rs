@@ -1,13 +1,13 @@
 //! The popup's page that asks before a command of somebody else's may run. It is the only way to turn
 //! one on for the first time, and shows all of the command above the button.
 
-use rune::tok::{radius, space, type_};
-use rune::{El, TextStyle, Tx, col, el, row, spacer, text};
+use rune::tok::space;
+use rune::{El, TextStyle, Tx, col, row, spacer, text};
 use sysbeat_core::Module;
 use sysbeat_plugins::{Added, Plugin};
 
 use crate::catalog;
-use crate::controls::{ROW, button};
+use crate::controls::{ROW, button, inert_button};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::settings_page::{HINT, hint, notes};
 
@@ -191,27 +191,11 @@ pub fn version_row(added: &Added, paint: Paint) -> El {
 
 /// Opens the page with exactly the files that were downloaded.
 fn code_button(address: String, paint: Paint) -> El {
-    let theme = paint.theme;
-    el().key("View code")
-        .role("button")
-        .label("View code")
-        .focusable(true)
-        .h(24.0)
-        .px(space::S2)
+    inert_button(("View code", "View code ›"), paint)
         .mr(-space::S2)
-        .center()
-        .radius(radius::SM)
-        .hover(theme.hover)
-        .press(theme.press)
         .on_press(move |popup: &mut Popup, tx: &mut Tx| {
             if let Err(error) = tx.open_url(&address) {
                 popup.save_error = Some(format!("Can't open the page: {error}"));
             }
         })
-        .child(
-            text("View code ›")
-                .font(type_::LABEL)
-                .color(theme.text)
-                .a11y_hidden(),
-        )
 }

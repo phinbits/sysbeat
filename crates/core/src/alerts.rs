@@ -61,7 +61,8 @@ enum State {
 impl Alerts {
     /// The gauges to tell about now, of these with their levels in percent, each once however many
     /// of its levels are due. One whose reading isn't known now, as while the user is away, isn't
-    /// told about again once it is. Nor is one whose level was turned off and on again.
+    /// told about again once it is. Nor is one whose level was turned off and on again, unless it
+    /// wasn't read without one: what it did then isn't known.
     pub fn check<'a>(
         &mut self,
         readings: impl IntoIterator<Item = (Gauged, AlertAt, Option<&'a Reading>)>,
@@ -78,13 +79,18 @@ impl Alerts {
                     states = next;
                     due.extend(tell.then_some(gauge));
                 }
-                None => states.retain(|(_, state)| matches!(state, State::Told)),
+                None => states.retain(|(_, state)| !at.is_empty() && matches!(state, State::Told)),
             }
             if !states.is_empty() {
                 self.states.insert(gauge, states);
             }
         }
         due
+    }
+
+    /// Whether anything of the gauge is kept for the next `check`, also without any level on.
+    pub fn remembers(&self, gauge: Gauged) -> bool {
+        self.states.contains_key(&gauge)
     }
 }
 
@@ -314,6 +320,22 @@ mod tests {
         let steps: [(u64, &[u8], f32); 3] =
             [(0, &[10], 8.0), (10, &[10], 8.0), (30, &[10, 20], 8.0)];
         assert_eq!(told(Module::BATTERY, &steps), [10]);
+    }
+
+    #[test]
+    fn a_level_turned_off_is_forgotten_once_its_gauge_is_not_read() {
+        let start = Instant::now();
+        let mut alerts = Alerts::default();
+        let mut at = |seconds, levels: AlertAt, reading: Option<Reading>| {
+            let now = start + Duration::from_secs(seconds);
+            let due = alerts.check([((Module::CPU, 0), levels, reading.as_ref())], now);
+            (due.len(), alerts.remembers((Module::CPU, 0)))
+        };
+        at(0, at_90(), Some(cpu(95.0)));
+        assert_eq!(at(10, at_90(), Some(cpu(95.0))), (1, true));
+        assert_eq!(at(12, AlertAt::default(), None), (0, false));
+        at(60, at_90(), Some(cpu(95.0)));
+        assert_eq!(at(70, at_90(), Some(cpu(95.0))), (1, true));
     }
 
     #[test]

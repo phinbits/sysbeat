@@ -23,7 +23,7 @@ use shared::{LINKED, LONG, LONGEST, OWN_LOOKS, ROUTER, add_shared};
 
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 65] = [
+pub const ALL: [Scene; 66] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -253,6 +253,14 @@ pub const ALL: [Scene; 65] = [
         });
         popup.show(Page::Options(USAGE, None));
     }),
+    // Times too wide for four of them.
+    ("check-long", |popup| {
+        change(popup, |settings| {
+            settings.modules.push(settings.choice(SELDOM));
+            settings.set(SELDOM, |c| c.every = Some(Duration::from_secs(1439 * 60)));
+        });
+        popup.show(Page::Options(SELDOM, None));
+    }),
     ("check-field", |popup| {
         add_usage(popup);
         popup.show(Page::Options(USAGE, None));
@@ -421,6 +429,17 @@ static USAGE_INFO: Info = Info {
     ..Info::PERCENT
 };
 const USAGE: Module = Module::new(&USAGE_INFO);
+
+static SELDOM_INFO: Info = Info {
+    key: "plugin.seldom",
+    name: "Seldom",
+    label: "SLD",
+    enabled: false,
+    command: Some("./seldom.sh"),
+    every: Some(Duration::from_secs(5000)),
+    ..Info::PERCENT
+};
+const SELDOM: Module = Module::new(&SELDOM_INFO);
 
 const fn switch(id: &'static str, name: &'static str) -> OptionInfo {
     OptionInfo {

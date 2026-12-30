@@ -1,11 +1,11 @@
 //! The popup's page of all plugins. The settings page lists only those that are on.
 
-use rune::tok::{radius, space};
+use rune::tok::space;
 use rune::{El, Key, KeyEvent, Tx, col, row, spacer, text, text_input};
 use sysbeat_core::{Info, Module};
 use sysbeat_plugins::Plugin;
 
-use crate::controls::{ROW, button, linked_row};
+use crate::controls::{ROW, button, field_box, linked_row};
 use crate::downloads::Job;
 use crate::icons;
 use crate::popup::{BODY, Page, Paint, Popup};
@@ -186,14 +186,9 @@ fn link_field(popup: &Popup, paint: Paint) -> El {
         .color(theme.text)
         .on_edit(|popup: &mut Popup| &mut popup.link)
         .on_submit(|popup: &mut Popup, _| popup.add_link());
-    let field = row()
+    let field = field_box(input, paint)
         .key("link-box")
         .w_full()
-        .h(22.0)
-        .px(space::S2)
-        .center_y()
-        .radius(radius::SM)
-        .fill(theme.control_track)
         .border(1.0, paint.accent)
         // Before the field, so that Escape closes it and not the popup.
         .on_key_preview(|popup: &mut Popup, event: &KeyEvent, _: &mut Tx| {
@@ -202,7 +197,6 @@ fn link_field(popup: &Popup, paint: Paint) -> El {
                 popup.linking = false;
             }
             escape
-        })
-        .child(input);
+        });
     row().w_full().h(ROW).center_y().child(field)
 }

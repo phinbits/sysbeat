@@ -12,10 +12,15 @@ pub fn button(
     paint: Paint,
     press: impl Fn(&mut Popup) + Send + Sync + 'static,
 ) -> El {
+    inert_button((label, label), paint).on_press(press)
+}
+
+/// A button still without what it does. Its name, and what it shows, which may say more.
+pub fn inert_button((name, shown): (&'static str, &'static str), paint: Paint) -> El {
     let theme = paint.theme;
-    el().key(label)
+    el().key(name)
         .role("button")
-        .label(label)
+        .label(name)
         .focusable(true)
         .h(24.0)
         .px(space::S2)
@@ -23,13 +28,35 @@ pub fn button(
         .radius(radius::SM)
         .hover(theme.hover)
         .press(theme.press)
-        .on_press(press)
         .child(
-            text(label)
+            text(shown)
                 .font(type_::LABEL)
                 .color(theme.text)
                 .a11y_hidden(),
         )
+}
+
+/// A setting's name, and what sets it at the other end. The spacer is all there is between, which
+/// the widest rows need.
+pub fn named_row(name: El, control: El) -> El {
+    row()
+        .w_full()
+        .h(ROW)
+        .center_y()
+        .child(name)
+        .child(spacer())
+        .child(control)
+}
+
+/// The box a text field stands in.
+pub fn field_box(input: El, paint: Paint) -> El {
+    row()
+        .h(22.0)
+        .px(space::S2)
+        .center_y()
+        .radius(radius::SM)
+        .fill(paint.theme.control_track)
+        .child(input)
 }
 
 /// A label, what it stands at, and the page it leads to.
@@ -233,7 +260,7 @@ pub fn narrow_segments<T: Copy + PartialEq + Send + Sync + 'static>(
 }
 
 /// The narrowest a segment is, usually and in a full row.
-const SEGMENT: f32 = 40.0;
+pub const SEGMENT: f32 = 40.0;
 pub const NARROW: f32 = 32.0;
 
 fn group<T: Copy + PartialEq + Send + Sync + 'static>(
@@ -266,14 +293,7 @@ pub fn marked_choice_row<T: Copy + PartialEq + Send + Sync + 'static>(
     if changed {
         segments = segments.label(format!("{label}, changed"));
     }
-    row()
-        .w_full()
-        .h(ROW)
-        .gap(space::S2)
-        .center_y()
-        .child(marked(label, changed, paint.theme.text))
-        .child(spacer())
-        .child(segments)
+    named_row(marked(label, changed, paint.theme.text), segments)
 }
 
 pub(crate) fn segment(label: String, selected: bool, paint: Paint) -> El {

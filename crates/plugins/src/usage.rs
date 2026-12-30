@@ -20,6 +20,9 @@ pub use opencode::key_known as opencode_key_known;
 
 /// The argument that asks the app for this mode.
 pub const MODE: &str = "usage";
+/// The key that is `true` in the line of a check that failed. It is between this mode and the app, and
+/// no part of the plugin format.
+pub const FAILED: &str = "failed";
 
 /// How often one account of a tool may be asked.
 pub fn shortest() -> Duration {
@@ -31,6 +34,12 @@ pub fn retry_after(tool: &str) -> Duration {
     // Claude's service refuses frequent requests, and more of them don't end that sooner.
     let minutes = if tool == "claude" { 15 } else { 0 };
     Duration::from_secs(minutes * 60)
+}
+
+/// Whether `line`, which one of the commands of this mode printed, says that the check failed.
+pub fn has_failed(line: &str) -> bool {
+    let json = rune_json::parse_owned(line).ok();
+    json.and_then(|json| json.get(FAILED)?.as_bool()) == Some(true)
 }
 
 /// One limit of an account.
@@ -67,12 +76,8 @@ fn measure(tool: &str, account: Option<&str>) -> Result<Vec<Limit>, String> {
 
 /// The fullest limit is the plugin's own percentage, and each goes in the panel.
 fn line(limits: Result<Vec<Limit>, String>) -> String {
-    let object = |entries: Vec<(&str, Value)>| {
-        let entries = entries.into_iter().map(|(k, v)| (k.to_owned(), v));
-        Value::from(entries.collect::<Vec<_>>())
-    };
     let json = match limits {
-        Err(why) => object(vec![("detail", why.into())]),
+        Err(why) => failure(why),
         Ok(limits) => {
             let known = limits.iter().filter_map(|l| Some((l.used?, &l.name)));
             let fullest = known.max_by(|a, b| a.0.total_cmp(&b.0));
@@ -92,7 +97,18 @@ fn line(limits: Result<Vec<Limit>, String>) -> String {
             object(entries)
         }
     };
-    rune_json::to_string(&json).unwrap_or_else(|_| r#"{"detail": "Can't write usage"}"#.into())
+    // Only a number that isn't finite can't be written.
+    let failed = || r#"{"failed": true, "detail": "Can't write usage"}"#.to_owned();
+    rune_json::to_string(&json).unwrap_or_else(|_| failed())
+}
+
+pub(crate) fn failure(why: String) -> Value {
+    object(vec![(FAILED, true.into()), ("detail", why.into())])
+}
+
+fn object(entries: Vec<(&str, Value)>) -> Value {
+    let entries = entries.into_iter().map(|(k, v)| (k.to_owned(), v));
+    Value::Object(entries.collect())
 }
 
 fn bar(limit: &Limit) -> Value {
@@ -141,6 +157,8 @@ mod tests {
         assert_eq!(unknown.reading.levels[0], None);
         let failed = Output::parse(&line(Err("Sign in to Codex".into())), &week).unwrap();
         assert_eq!(failed.reading.detail.as_deref(), Some("Sign in to Codex"));
+        assert!(has_failed(&line(Err("Sign in to Codex".into()))));
+        assert!(!has_failed(&line(Ok(vec![limit("Week", None)]))));
     }
 
     #[test]

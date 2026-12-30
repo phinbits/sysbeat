@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::files::{Files, hash_file, is_inside};
-use super::github::{self, Entry, Fetch};
+use super::github::{self, Entry, Fetch, SHOWN};
 use super::swap::{Moves, rename};
-use super::{Added, Link, Records, Version};
+use super::{Added, Link, Records};
 use crate::manifest::{ID, is_id_char};
 use crate::text::shown;
 use crate::{bundled, contents};
@@ -21,8 +21,8 @@ pub struct Request {
     pub link: Link,
     /// Of the plugin's folder.
     pub name: String,
-    /// The commit that is there already.
-    pub known: Option<String>,
+    /// What is there already, for an update.
+    pub known: Option<Added>,
 }
 
 pub enum Answer {
@@ -59,9 +59,7 @@ impl Incoming {
 
 impl Drop for Incoming {
     fn drop(&mut self) {
-        if let Err(error) = clear(&self.0) {
-            eprintln!("sysbeat: {}: {error}", self.0.display());
-        }
+        discard(&self.0);
         // Fails while there is another.
         let _ = self.0.parent().map(fs::remove_dir);
     }
@@ -77,19 +75,18 @@ fn now() -> u128 {
     now.map_or(0, |now| now.as_nanos())
 }
 
-fn clear(folder: &Path) -> io::Result<()> {
+fn discard(folder: &Path) {
     match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            eprintln!("sysbeat: {}: {error}", folder.display());
+        }
+        _ => {}
     }
 }
 
 /// Removes what a download left that was cut off with the app.
 pub fn tidy(plugins: &Path) {
-    let folder = all_incoming(plugins);
-    if let Err(error) = clear(&folder) {
-        eprintln!("sysbeat: {}: {error}", folder.display());
-    }
+    discard(&all_incoming(plugins));
 }
 
 /// What the plugin's folder is called: the owner, the repo and the folder in it. Never like a
@@ -130,8 +127,17 @@ pub fn folder_name(plugins: &Path, link: &Link, records: &Records) -> Result<Str
 pub fn download(fetch: &dyn Fetch, plugins: &Path, request: &Request) -> Result<Answer, String> {
     let link = &request.link;
     let (version, tree) = github::version(fetch, link)?;
-    if request.known.as_ref() == Some(&version.commit) {
+    let known = request.known.as_ref();
+    if known.is_some_and(|known| known.version.commit == version.commit) {
         return Ok(Answer::UpToDate);
+    }
+    let repo_id = github::repo_id(fetch, link)?;
+    // A record from before the id was kept has none.
+    if known
+        .and_then(|known| known.repo_id)
+        .is_some_and(|known| known != repo_id)
+    {
+        return Err(ANOTHER_REPO.into());
     }
     let entries = github::files(fetch, link, &tree)?;
     let on_disk = |error: io::Error| format!("Can't save the download: {error}");
@@ -151,23 +157,23 @@ pub fn download(fetch: &dyn Fetch, plugins: &Path, request: &Request) -> Result<
     contents::read(&new)?;
     Ok(Answer::Ready(Box::new(Ready {
         name: request.name.clone(),
-        added: added(link, version, files),
+        added: Added {
+            link: link.clone(),
+            repo_id: Some(repo_id),
+            version,
+            nonce: now().to_string(),
+            files,
+        },
         incoming,
     })))
 }
 
-fn added(link: &Link, version: Version, files: Files) -> Added {
-    Added {
-        link: link.clone(),
-        version,
-        nonce: now().to_string(),
-        files,
-    }
-}
+const ANOTHER_REPO: &str = "Another repo has that name now, maybe somebody else's. If you trust it, \
+                            remove the plugin and add it again";
 
 /// Moves a downloaded file to where it belongs in `folder`, and returns its hash.
 fn take(part: &Path, folder: &Path, entry: &Entry) -> Result<String, String> {
-    let path = shown(&entry.path, 60);
+    let path = shown(&entry.path, SHOWN);
     let about = part.symlink_metadata();
     if !about.is_ok_and(|a| a.is_file() && a.len() == entry.size) {
         return Err(format!("GitHub didn't send all of {path}"));
@@ -220,14 +226,43 @@ impl Ready {
         if !is_inside(&place, "") {
             return Err("The plugin's folder is gone".into());
         }
-        let aside = self.incoming.folder("old").map_err(cant_update)?;
+        let aside = aside(plugins, &self.name).map_err(cant_update)?;
         let mut moves = Moves::default();
         let swapped = moves.swap((&self.new_folder(), &self.added), (&place, old), &aside);
-        swapped.map_err(|why| match moves.undo() {
-            Ok(()) => why,
-            Err(error) => format!("{why}. The old files couldn't be put back: {error}"),
-        })
+        swapped.map_err(|why| take_back(moves, why, &aside))?;
+        discard(&aside);
+        Ok(())
     }
+}
+
+/// A new folder for the old files. It isn't in `incoming`, which is cleared at the next start: they
+/// are the only copy if this is cut off or can't be undone.
+fn aside(plugins: &Path, name: &str) -> io::Result<PathBuf> {
+    let mut number = 1;
+    loop {
+        let folder = plugins.with_file_name(format!("{name}-old-{number}"));
+        match fs::create_dir(&folder) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            made => return made.map(|()| folder),
+        }
+    }
+}
+
+/// Undoes an update that failed, and returns what to say. What can't go back stays `aside`.
+pub(super) fn take_back(moves: Moves, why: String, aside: &Path) -> String {
+    let Err(error) = moves.undo() else {
+        discard(aside);
+        return why;
+    };
+    // Works only if nothing is left in it.
+    if fs::remove_dir(aside).is_ok() {
+        return format!("{why}. Some new files couldn't be removed: {error}");
+    }
+    let name = aside.file_name().unwrap_or_default().to_string_lossy();
+    format!(
+        "{why}. Some old files couldn't be put back: {error}. They are in the folder {name}, beside \
+         the plugins folder"
+    )
 }
 
 pub fn cant_update(error: io::Error) -> String {

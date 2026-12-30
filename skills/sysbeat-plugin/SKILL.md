@@ -62,10 +62,10 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
    because an older version starts the app instead, and that it is new enough to read `sysbeat.json`:
 
    ```sh
-   grep -aq "supported yet, so they are ignored" /Applications/Sysbeat.app/Contents/MacOS/sysbeat && echo "has check"
+   grep -aq "folder with a sysbeat.json" /Applications/Sysbeat.app/Contents/MacOS/sysbeat && echo "has check"
    ```
 
-   In PowerShell: `Select-String -Quiet "supported yet, so they are ignored" <sysbeat.exe>`. Without
+   In PowerShell: `Select-String -Quiet "folder with a sysbeat.json" <sysbeat.exe>`. Without
    that text, ask the user to update Sysbeat.
 2. **Find the plugins folder**: `~/Library/Application Support/Sysbeat/plugins` on macOS,
    `%APPDATA%\Sysbeat\plugins` on Windows. See what is there, and change an existing plugin instead of

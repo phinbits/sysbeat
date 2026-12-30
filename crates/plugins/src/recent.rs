@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::manifest::Manifest;
 use crate::output::Output;
-use crate::tools;
+use crate::{tools, usage};
 
 /// A failure is tried again after this at the latest, however long the interval, and at the
 /// earliest after `Manifest::retry_after`.
@@ -42,7 +42,7 @@ fn recent() -> MutexGuard<'static, Vec<Run>> {
 fn same(run: &Run, manifest: &Manifest) -> bool {
     let account = manifest.command.get(3);
     let fixed = account.is_none_or(|path| tools::home_path(path).is_absolute());
-    let anywhere = !manifest.floor().is_zero() && fixed;
+    let anywhere = manifest.is_usage() && fixed;
     run.command == manifest.command
         && (anywhere || run.folder == manifest.folder && run.stamp == manifest.stamp)
 }
@@ -50,7 +50,10 @@ fn same(run: &Run, manifest: &Manifest) -> bool {
 /// How long after a run that said `news` the next one is due.
 pub fn wait(manifest: &Manifest, news: &News, every: Duration) -> Duration {
     let failed = match news {
-        Ok(line) => Output::parse(line, &manifest.bars).is_err(),
+        Ok(line) => {
+            Output::parse(line, &manifest.bars).is_err()
+                || manifest.is_usage() && usage::has_failed(line)
+        }
         Err(_) => true,
     };
     if failed {
@@ -108,7 +111,8 @@ mod tests {
     #[test]
     fn a_failed_check_of_claude_waits_15_minutes_whatever_is_chosen() {
         let minutes = |m: u64| Duration::from_secs(m * 60);
-        let failed: News = Err("refused".into());
+        let failed = rune_json::to_string(&usage::failure("refused".into()));
+        let failed: News = Ok(failed.unwrap());
         let waits = |tool| {
             let manifest = parse(&format!(r#"["sysbeat", "usage", "{tool}"]"#));
             [5, 15, 60].map(|every| wait(&manifest, &failed, minutes(every)))
@@ -118,6 +122,12 @@ mod tests {
         let claude = parse(r#"["sysbeat", "usage", "claude"]"#);
         let fine: News = Ok("{}".into());
         assert_eq!(wait(&claude, &fine, minutes(5)), minutes(5));
+        let other = parse(r#"["./run.sh"]"#);
+        assert_eq!(
+            wait(&other, &failed, minutes(60)),
+            minutes(60),
+            "its own key"
+        );
         assert_eq!(claude.floor(), minutes(5), "after a change of options");
     }
 

@@ -88,10 +88,10 @@ fn is_ref(at: &str) -> bool {
 }
 
 impl Link {
-    /// An address of GitHub's API about the repo.
+    /// An address of GitHub's API: the repo's own, and `rest` after it.
     pub(super) fn api(&self, rest: &str) -> String {
         let (owner, repo) = (&self.owner, &self.repo);
-        format!("https://api.github.com/repos/{owner}/{repo}/{rest}")
+        format!("https://api.github.com/repos/{owner}/{repo}{rest}")
     }
 
     /// The address of one file of the plugin at `commit`.

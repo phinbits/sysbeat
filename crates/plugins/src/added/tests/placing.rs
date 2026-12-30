@@ -1,6 +1,8 @@
 //! What ends up in the user's folder, and what is allowed of it.
 
 use super::*;
+use crate::added::place::take_back;
+use crate::added::swap::Moves;
 
 const SCRIPT: &str = "echo 1";
 
@@ -155,6 +157,99 @@ fn a_failed_update_leaves_the_old_version() {
     assert_eq!(place.text("alice-router/new/mine").as_deref(), Some("mine"));
 }
 
+#[test]
+fn an_update_comes_only_from_the_same_repo() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let fake = router();
+    place.add(&fake, &mut records).unwrap();
+    let (before, old) = (place.listed(), records.clone());
+    let files = [("sysbeat.json", PLUGIN), ("usage.sh", "echo 2")];
+    fake.release(LATER, &files);
+    fake.repo_id.set(8);
+    let why = place.update(&fake, &mut records).unwrap_err();
+    assert!(why.starts_with("Another repo has that name now"), "{why}");
+    assert_eq!((place.listed(), &records), (before, &old));
+    // As it was saved before the id was kept.
+    records.get_mut(NAME).unwrap().repo_id = None;
+    let mut records = super::records(&records_json(&records));
+    assert_eq!(place.update(&fake, &mut records), Ok(true));
+    assert_eq!(records[NAME].repo_id, Some(8));
+}
+
+#[test]
+fn a_failed_update_puts_a_file_back_where_a_folder_was_new() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let old = [("a.sh", "a"), ("lib", "old"), ("sysbeat.json", PLUGIN)];
+    let fake = Fake::new(&old);
+    place.add(&fake, &mut records).unwrap();
+    place.write("alice-router/mine", "mine");
+    let before = place.listed();
+    fake.release(
+        LATER,
+        &[
+            ("lib/x/a.sh", "new"),
+            ("mine", ""),
+            ("sysbeat.json", PLUGIN),
+        ],
+    );
+    let why = place.update(&fake, &mut records).unwrap_err();
+    assert_eq!(why, "Your own mine is in the way of a new file");
+    assert_eq!(place.listed(), before);
+    for (path, text) in old {
+        let now = place.text(&format!("alice-router/{path}"));
+        assert_eq!(now.as_deref(), Some(text), "{path}");
+    }
+    assert!(!place.find(&records).plugins[0].changed);
+}
+
+#[test]
+fn old_files_that_can_t_go_back_are_kept() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let old = Fake::new(&[("a.sh", "a"), ("b.sh", "b"), ("sysbeat.json", PLUGIN)]);
+    place.add(&old, &mut records).unwrap();
+    let (new, aside) = (place.0.join("new"), place.0.join("alice-router-old-1"));
+    std::fs::create_dir_all(&aside).unwrap();
+    let mut moves = Moves::default();
+    let nothing = Added {
+        files: Files::default(),
+        ..records[NAME].clone()
+    };
+    let folder = place.plugins().join(NAME);
+    moves
+        .swap((&new, &nothing), (&folder, &records[NAME]), &aside)
+        .unwrap();
+    place.write("alice-router/b.sh/in-the-way", "");
+    let why = take_back(moves, "It failed".into(), &aside);
+    assert!(
+        why.starts_with("It failed. Some old files") && why.contains("folder alice-router-old-1"),
+        "{why}"
+    );
+    tidy(&place.plugins());
+    assert_eq!(std::fs::read_to_string(aside.join("b.sh")).unwrap(), "b");
+    assert_eq!(place.text("alice-router/a.sh").as_deref(), Some("a"));
+    assert_eq!(
+        place.text("alice-router/sysbeat.json").as_deref(),
+        Some(PLUGIN)
+    );
+}
+
+#[test]
+fn files_that_grew_past_the_limit_of_all_are_not_read() {
+    let place = Place::new();
+    let large = "x".repeat(4 * 1024 * 1024);
+    let mut files = Files::default();
+    for path in ["a", "b", "c", "d"] {
+        let text = if path == "d" { "d" } else { &large };
+        place.write(path, text);
+        files.0.insert(path.into(), files::hash(text.as_bytes()));
+    }
+    let states = files.states(&place.plugins());
+    let read = |state: &State| matches!(state, State::Hash(_));
+    let read: Vec<bool> = states.iter().map(|(_, state)| read(state)).collect();
+    assert_eq!(read, [true, true, false, true]);
+    assert!(!files.are(&states));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_update_never_leaves_the_folder_through_a_link() {
@@ -231,6 +326,7 @@ fn a_folder_s_name_is_nobody_else_s() {
             tag: None,
             date: String::new(),
         },
+        repo_id: None,
         nonce: String::new(),
         files: Files::default(),
     };

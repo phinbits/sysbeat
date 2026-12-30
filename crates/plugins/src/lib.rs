@@ -169,7 +169,8 @@ fn said(folder: &Path, problem: &str) -> String {
 }
 
 /// The same module for the same manifest, so that looking again changes nothing. A description
-/// lives as long as the app: there is one more only after the user edited a manifest.
+/// lives as long as the app: there is one more only after a manifest changed, or the version or a
+/// file of a plugin that was added by link.
 fn module(manifest: Manifest) -> Module {
     static KNOWN: Mutex<Vec<(Manifest, Module)>> = Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);

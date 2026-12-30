@@ -17,8 +17,8 @@ use crate::reorder::Lifted;
 use crate::settings::{Place, Settings};
 use crate::typed::Field;
 use crate::{
-    catalog, consent_page, default_style_page, limit_page, options_page, panel, plugin_page,
-    plugins_page, profiles_page, settings_page, stats, style_page, top,
+    consent_page, default_style_page, limit_page, options_page, panel, plugin_page, plugins_page,
+    profiles_page, settings_page, stats, style_page, top,
 };
 
 /// Rounded corners need a transparent window, and off macOS Rune draws those on the GPU only.
@@ -87,13 +87,13 @@ impl Page {
         }
     }
 
-    fn with(self, module: Module) -> Self {
+    fn with(self, module: Module, slot: usize) -> Self {
         match self {
             Self::Module(_) => Self::Module(module),
             Self::Options(_, who) => Self::Options(module, who),
             Self::Consent(_, who) => Self::Consent(module, who),
-            Self::Limit(_, slot, who) => Self::Limit(module, slot, who),
-            Self::Style(_, slot, who) => Self::Style(module, slot, who),
+            Self::Limit(_, _, who) => Self::Limit(module, slot, who),
+            Self::Style(_, _, who) => Self::Style(module, slot, who),
             page => page,
         }
     }
@@ -264,6 +264,9 @@ impl Popup {
         self.trail.clear();
         self.data.clear();
         self.enter(page);
+        // Only now, so that a note that came while it was closed outlives the page left behind.
+        self.closed_at = None;
+        self.look();
     }
 
     pub fn go(&mut self, page: Page) {
@@ -285,25 +288,20 @@ impl Popup {
     fn enter(&mut self, page: Page) {
         // For the page that is left.
         self.take_typed();
-        if self.shows_note() {
-            self.note = None;
-        }
+        self.drop_seen_note();
         self.page = page;
         self.lifted = None;
         self.confirming = None;
         self.alert_note = None;
-        self.monitor.look(match page {
-            Page::Overview => View::Overview,
-            Page::Module(module) => View::Panel(module),
-            _ => View::Nothing,
-        });
-        self.refresh();
+        self.look();
         match page {
             Page::Settings(_) => {
                 login::refresh(&mut self.login, &self.handle);
                 self.find_plugins();
             }
-            Page::Plugins(_) | Page::Plugin(..) => self.find_plugins(),
+            Page::Plugins(_) | Page::Plugin(..) => {
+                self.find_plugins();
+            }
             Page::Profile(id) => self.name = TextEdit::new(self.profiles.name(Some(id))),
             Page::Options(module, _) => self.edit_label(module, 0),
             Page::Limit(module, slot, _) => self.edit_label(module, slot),
@@ -311,9 +309,30 @@ impl Popup {
         }
     }
 
+    /// Has the monitor read what the page shows. A download can change the page of a closed popup,
+    /// which nobody is looking at.
+    fn look(&mut self) {
+        if self.closed_at.is_some() {
+            return;
+        }
+        self.monitor.look(match self.page {
+            Page::Overview => View::Overview,
+            Page::Module(module) => View::Panel(module),
+            _ => View::Nothing,
+        });
+        self.refresh();
+    }
+
     fn edit_label(&mut self, module: Module, slot: usize) {
         let label = self.edited().choice(module).faces[slot].label;
         self.label = TextEdit::new(label.text());
+    }
+
+    /// The note goes with the page it was read on. One that came to a closed popup wasn't read.
+    fn drop_seen_note(&mut self) {
+        if self.closed_at.is_none() && self.shows_note() {
+            self.note = None;
+        }
     }
 
     /// Whether the page is where the note about a download stands.
@@ -322,87 +341,6 @@ impl Popup {
             (Some((None, _)), Page::Plugins(_)) => true,
             (Some((Some(about), _)), Page::Plugin(id, _)) => *about == id,
             _ => false,
-        }
-    }
-
-    /// Plugins may have come, gone or changed since the last look.
-    pub fn find_plugins(&mut self) {
-        if catalog::plugin_folder(&self.profiles.prefs).is_none() {
-            return;
-        }
-        self.forget_gone();
-        let found = catalog::find(&self.profiles.prefs);
-        self.plugins = found.plugins;
-        self.plugin_note = found.problems.into_iter().next();
-        let known = &self.settings.modules;
-        let same = |m: &Module| known.iter().any(|c| c.module == *m);
-        if found.modules.len() != known.len() || !found.modules.iter().all(same) {
-            self.profiles.reload(&found.modules);
-            self.apply();
-        }
-        self.renew_pages();
-    }
-
-    /// The module of the same name as there is now.
-    pub fn module_like(&self, module: Module) -> Option<Module> {
-        let mut modules = self.settings.modules.iter().map(|c| c.module);
-        modules.find(|m| m.key == module.key)
-    }
-
-    /// Has the pages be about the modules and plugins that there are now, without those that are
-    /// about one that is gone.
-    fn renew_pages(&mut self) {
-        let trail = std::mem::take(&mut self.trail);
-        self.trail = trail.into_iter().filter_map(|p| self.renewed(p)).collect();
-        match self.renewed(self.page) {
-            Some(page) if page == self.page => {}
-            Some(page @ Page::Module(_)) => self.enter(page),
-            Some(page) => {
-                self.typing = None;
-                self.page = page;
-            }
-            None => self.back(),
-        }
-    }
-
-    fn renewed(&self, page: Page) -> Option<Page> {
-        if let Page::Plugin(id, _) = page {
-            return self.plugins.iter().any(|p| p.id == id).then_some(page);
-        }
-        let Some((old, slot)) = page.module() else {
-            return Some(page);
-        };
-        let module = self.module_like(old)?;
-        (slot < module.bars.len().max(1)).then(|| page.with(module))
-    }
-
-    pub fn open_plugins(&mut self) {
-        let Some(folder) = catalog::plugin_folder(&self.profiles.prefs) else {
-            return;
-        };
-        let made = std::fs::create_dir_all(&folder).map_err(|e| e.to_string());
-        let opened = made.and_then(|()| rune::open_path(&folder).map_err(|e| e.to_string()));
-        self.plugin_note = opened.err().map(|e| format!("Can't open the folder: {e}"));
-    }
-
-    /// Makes a plugin based on a bundled one in the user's folder, to be changed there.
-    pub fn customize(&mut self, name: &str) {
-        let Some(folder) = catalog::plugin_folder(&self.profiles.prefs) else {
-            return;
-        };
-        let made = sysbeat_plugins::customize(&folder, name).map_err(|e| e.to_string());
-        let opened = made.and_then(|own| rune::open_path(&own).map_err(|e| e.to_string()));
-        // The module is now the user's own, which only the settings lead to anew.
-        let who = self.who();
-        self.show(Page::Settings(who));
-        self.go(Page::Plugins(who));
-        self.note_customize(opened);
-    }
-
-    /// Without an error, what `find_plugins` just noted stays.
-    fn note_customize(&mut self, opened: Result<(), String>) {
-        if let Err(error) = opened {
-            self.plugin_note = Some(format!("Can't customize the plugin: {error}"));
         }
     }
 
@@ -509,7 +447,7 @@ impl Popup {
         self.monitor.watch(self.facts);
         self.active = self.profiles.active(self.facts.1);
         let settings = self.profiles.settings(self.active);
-        if settings != self.settings || settings != self.monitor.settings() {
+        if settings != self.settings || settings != self.monitor.lock().settings {
             self.settings = settings;
             self.monitor.apply(self.settings.clone());
         }
@@ -537,6 +475,7 @@ impl Popup {
     /// Nobody is looking any more.
     pub fn closed(&mut self) {
         self.take_typed();
+        self.drop_seen_note();
         self.monitor.look(View::Nothing);
         self.lifted = None;
         self.closed_at = Some(Instant::now());
@@ -627,5 +566,6 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         .child(col().key("page").w_full().child(page))
 }
 
+mod found;
 #[cfg(test)]
 mod tests;

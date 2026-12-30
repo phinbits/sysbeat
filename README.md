@@ -229,7 +229,8 @@ the newest release, or the latest commit if there are none. "Remove" deletes the
 
 - **What is checked:** Sysbeat remembers the version and a hash (SHA-256) of every downloaded file. After an
   update, or when a file was changed or is missing, all the plugin's modules are off and ask again.
-  It looks at the files when it starts, when the Plugins page opens and before you turn a module on.
+  It looks at the files when it starts, when the settings, the Plugins page or the plugin's own page
+  opens, and before you turn a module on.
 - **What isn't:** nobody has reviewed the code. A script can also load more code from the internet each
   time it runs, and no hash shows that.
 

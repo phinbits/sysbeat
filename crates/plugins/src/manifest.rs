@@ -126,6 +126,11 @@ impl Manifest {
         Self { interval, ..self }
     }
 
+    /// Whether its command is the app's own usage measuring.
+    pub fn is_usage(&self) -> bool {
+        self.usage_tool().is_some()
+    }
+
     /// The least time between two runs, whatever asks for another.
     pub fn floor(&self) -> Duration {
         self.usage_tool()

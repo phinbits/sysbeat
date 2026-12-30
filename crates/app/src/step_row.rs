@@ -2,7 +2,7 @@
 
 use rune::tok::{radius, type_};
 use rune::{El, row, spacer, text};
-use sysbeat_core::{Coloring, Levels};
+use sysbeat_core::{Color, Coloring, Levels};
 
 use crate::color_row::falls;
 use crate::controls::{ROW, segment};
@@ -19,23 +19,38 @@ pub fn steps(popup: &Popup, (target, levels): (Target, Levels), paint: Paint) ->
     spelled_steps(falls(target), levels, paint)
 }
 
+fn preposition(below: bool) -> &'static str {
+    if below { "at" } else { "from" }
+}
+
+/// The steps in the order they are reached, each with its place from the lowest, where it is and the
+/// name of its color.
+fn reached(levels: Levels, below: bool) -> impl Iterator<Item = (usize, u8, String)> {
+    let mut steps: Vec<_> = levels.steps().iter().copied().enumerate().collect();
+    if below {
+        steps.reverse();
+    }
+    let steps = steps.into_iter().enumerate();
+    steps.map(|(i, (place, (at, color)))| {
+        let name = match color {
+            // Only the first starts the line.
+            Color::Named(swatch) if i == 0 => swatch.name().to_owned(),
+            own => own.spelled(),
+        };
+        (place, at, name)
+    })
+}
+
 fn typed_steps(popup: &Popup, (target, levels): (Target, Levels), paint: Paint) -> El {
     let below = falls(target);
-    let preposition = if below { "at" } else { "from" };
-    // The first is the one that is reached first.
-    let order = if below { [1, 0] } else { [0, 1] };
+    let preposition = preposition(below);
     let line = |text: String| {
         rune::text(text)
             .font(type_::LABEL)
             .color(paint.theme.text_secondary)
     };
     let mut row = row().w_full().h(ROW).center_y().child(spacer());
-    for (i, step) in order.into_iter().enumerate() {
-        let (at, color) = levels.steps()[step];
-        let name = match color {
-            sysbeat_core::Color::Named(swatch) if i == 0 => swatch.name().to_owned(),
-            own => own.spelled(),
-        };
+    for (i, (step, at, name)) in reached(levels, below).enumerate() {
         let before = if i == 0 { "" } else { "%, " };
         let field = Field::Step(target, step);
         let number = segment(at.to_string(), false, paint)
@@ -80,19 +95,8 @@ pub fn set_step(popup: &mut Popup, (target, step): (Target, usize), typed: u64) 
 }
 
 fn spelled_steps(below: bool, levels: Levels, paint: Paint) -> El {
-    let preposition = if below { "at" } else { "from" };
-    let mut steps: Vec<_> = levels.steps().to_vec();
-    if below {
-        steps.reverse();
-    }
-    let steps = steps.into_iter().enumerate().map(|(i, (at, color))| {
-        let name = match color {
-            // Only the first starts the line.
-            sysbeat_core::Color::Named(swatch) if i == 0 => swatch.name().to_owned(),
-            own => own.spelled(),
-        };
-        format!("{name} {preposition} {at}%")
-    });
+    let preposition = preposition(below);
+    let steps = reached(levels, below).map(|(_, at, name)| format!("{name} {preposition} {at}%"));
     let line = text(steps.collect::<Vec<_>>().join(", "))
         .font(type_::LABEL)
         .color(paint.theme.text_secondary);

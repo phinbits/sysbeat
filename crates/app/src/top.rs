@@ -73,10 +73,7 @@ fn name(popup: &Popup, page: Page) -> Cow<'_, str> {
         Page::Settings(_) => "Settings",
         Page::DefaultStyle(_) => "Default style",
         Page::Plugins(_) => "Plugins",
-        Page::Plugin(id, _) => {
-            let plugin = popup.plugins.iter().find(|p| p.id == id);
-            plugin.map_or(id, |plugin| &plugin.name)
-        }
+        Page::Plugin(id, _) => popup.plugin(id).map_or(id, |plugin| &plugin.name),
         Page::Profiles => "Profiles",
         Page::Profile(_) => "Profile",
     };

@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::manifest::Manifest;
-use crate::{FILE, Found, module, tools, usage};
+use crate::{FILE, Found, contents, module, tools, usage};
 
 struct Bundled {
     name: &'static str,
@@ -76,6 +76,10 @@ pub fn customize(folder: &Path, name: &str) -> io::Result<PathBuf> {
     let name = names().find(|known| *known == name);
     let name = name.ok_or(io::ErrorKind::NotFound)?;
     let own = folder.join(name);
+    // Its file by the old name is what the user wants, and only has to be renamed.
+    if contents::is_old(&own) {
+        return Ok(own);
+    }
     std::fs::create_dir_all(&own)?;
     match std::fs::File::create_new(own.join(FILE)) {
         // Only what differs has to be added, and the rest follows the bundled one.
@@ -120,6 +124,17 @@ mod tests {
             assert_eq!(manifest.command, bundled.command);
             assert_eq!(manifest.bars, bundled.bars);
         }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_by_its_old_name_is_left_alone() {
+        let folder = std::env::temp_dir().join(format!("sysbeat-older-{}", std::process::id()));
+        let own = folder.join("claude");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join(crate::OLD_FILE), "mine").unwrap();
+        assert_eq!(customize(&folder, "claude").unwrap(), own);
+        assert!(contents::is_old(&own));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

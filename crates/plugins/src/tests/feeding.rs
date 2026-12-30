@@ -83,7 +83,16 @@ fn a_command_that_answered_may_wait_for_something_new() {
     assert_eq!(read(&mut runner, hour).text.as_deref(), Some("1 x"));
     let mut stuck = start(&manifest("sleep 1000", 1));
     stuck.hand(&used("x"));
-    assert_eq!(read(&mut stuck, hour).detail.as_deref(), Some("No answer"));
+    let start = Instant::now();
+    let why = loop {
+        // Nothing before it runs.
+        if let Some(why) = read(&mut stuck, hour).detail {
+            break why;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(why, "No answer");
 }
 
 #[test]

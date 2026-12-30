@@ -1,14 +1,16 @@
 //! The popup's pages of all profiles, and of one.
 
-use rune::tok::{radius, space};
-use rune::{El, col, el, row, spacer, text, text_input};
+use rune::tok::space;
+use rune::{El, col, el, row, text, text_input};
 
-use crate::controls::{Choices, ROW, Radio, button, link_row, radio, segment, segments};
+use crate::controls::{
+    Choices, ROW, Radio, SEGMENT, button, field_box, link_row, named_row, radio, segments,
+};
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::profiles::{Pick, Profile, When, Who};
 use crate::reorder::{self, Item};
 use crate::settings_page::{HINT, hint, notes};
-use crate::typed::{self, Field};
+use crate::typed::{self, Field, OwnNumber};
 
 /// As wide as the handles of the rows that have one.
 const INDENT: f32 = 14.5;
@@ -158,21 +160,8 @@ fn name_row(popup: &Popup, who: Who, paint: Paint) -> El {
         .color(theme.text)
         .on_edit(|popup: &mut Popup| &mut popup.name)
         .on_input_change(move |popup: &mut Popup, _| popup.rename(who));
-    let field = row()
-        .w(170.0)
-        .h(22.0)
-        .px(space::S2)
-        .center_y()
-        .radius(radius::SM)
-        .fill(theme.control_track)
-        .child(field);
-    row()
-        .w_full()
-        .h(ROW)
-        .center_y()
-        .child(text("Name").font(BODY).color(theme.text))
-        .child(spacer())
-        .child(field)
+    let field = field_box(field, paint).w(170.0);
+    named_row(text("Name").font(BODY).color(theme.text), field)
 }
 
 fn conditions(popup: &Popup, profile: &Profile, paint: Paint) -> Vec<El> {
@@ -207,18 +196,15 @@ fn below_row(popup: &Popup, (id, level): (u64, u8), paint: Paint) -> El {
         popup.set_when(Some(id), When::BatteryBelow(level));
     });
     let own = (!When::LEVELS.contains(&level)).then_some(level);
-    let field = Field::Below(id);
-    let shown = own.map_or_else(|| "Other".to_owned(), |level| format!("{level}%"));
-    let other = segment(shown, own.is_some(), paint)
-        .on_press(move |popup: &mut Popup| popup.type_into(field, own.map(u64::from)));
-    let name = "Battery level, in percent";
-    let other = typed::or_field(popup, (field, name, "%"), paint, other);
-    row()
-        .w_full()
-        .h(ROW)
-        .gap(space::S2)
-        .center_y()
-        .child(text("Below").font(BODY).color(paint.theme.text))
-        .child(spacer())
-        .child(offered.child(other))
+    let other = OwnNumber {
+        field: Field::Below(id),
+        name: "Battery level, in percent",
+        unit: "%",
+        shown: own.map(|level| format!("{level}%")),
+        now: own.map(u64::from),
+        narrowest: SEGMENT,
+    };
+    let other = typed::own_number(popup, other, paint);
+    let name = text("Below").font(BODY).color(paint.theme.text);
+    named_row(name, offered.child(other))
 }

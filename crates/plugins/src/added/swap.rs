@@ -7,14 +7,18 @@ use std::path::{Path, PathBuf};
 
 use super::Added;
 use super::files::is_inside;
+use super::github::SHOWN;
+use super::paths::folders;
 use super::place::cant_update;
 use crate::text::shown;
 
-/// Files that were moved and folders that were made for them, to undo it.
+/// What was done, in that order, to undo it.
 #[derive(Default)]
-pub struct Moves {
-    moved: Vec<(PathBuf, PathBuf)>,
-    made: Vec<PathBuf>,
+pub struct Moves(Vec<Step>);
+
+enum Step {
+    Made(PathBuf),
+    Moved { from: PathBuf, to: PathBuf },
 }
 
 impl Moves {
@@ -36,7 +40,7 @@ impl Moves {
         for path in added.files.paths() {
             let file = place.join(path);
             if !is_free(place, path) {
-                let path = shown(path, 60);
+                let path = shown(path, SHOWN);
                 return Err(format!("Your own {path} is in the way of a new file"));
             }
             self.go(new.join(path), file).map_err(cant_update)?;
@@ -51,34 +55,42 @@ impl Moves {
                 .take_while(|f| f.symlink_metadata().is_err());
             let missing: Vec<PathBuf> = missing.map(Path::to_owned).collect();
             fs::create_dir_all(folder)?;
-            self.made.extend(missing.into_iter().rev());
+            self.0.extend(missing.into_iter().rev().map(Step::Made));
         }
         rename(&from, &to)?;
-        self.moved.push((from, to));
+        self.0.push(Step::Moved { from, to });
         Ok(())
     }
 
-    pub fn undo(&mut self) -> io::Result<()> {
-        for (from, to) in std::mem::take(&mut self.moved).into_iter().rev() {
-            if let Some(folder) = from.parent() {
-                fs::create_dir_all(folder)?;
+    /// The last step first, so that a folder made for new files is gone before an old file takes its
+    /// place again. Goes on after a failure, and returns the first.
+    pub fn undo(self) -> io::Result<()> {
+        let mut undone = Ok(());
+        for step in self.0.into_iter().rev() {
+            match step {
+                // Fails for one that something else was put into, which is meant to stay.
+                Step::Made(folder) => {
+                    let _ = fs::remove_dir(folder);
+                }
+                Step::Moved { from, to } => undone = undone.and(back(&to, &from)),
             }
-            rename(&to, &from)?;
         }
-        for folder in self.made.iter().rev() {
-            // Fails for one that an old file needs too.
-            let _ = fs::remove_dir(folder);
-        }
-        Ok(())
+        undone
     }
+}
+
+/// Moves a file back to where it was, whose folder may be gone.
+fn back(file: &Path, place: &Path) -> io::Result<()> {
+    if let Some(folder) = place.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    rename(file, place)
 }
 
 /// Whether nothing is at `path`, and no file or link where a folder on the way has to be.
 fn is_free(place: &Path, path: &str) -> bool {
     let is_missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
-    let mut on_the_way = path
-        .match_indices('/')
-        .map(|(at, _)| place.join(&path[..at]));
+    let mut on_the_way = folders(path).map(|folder| place.join(folder));
     let passable = on_the_way.all(|folder| match folder.symlink_metadata() {
         Ok(about) => about.is_dir(),
         Err(error) => is_missing(&error),
@@ -89,10 +101,8 @@ fn is_free(place: &Path, path: &str) -> bool {
 
 /// The folders that only had files of `old`, the inner ones first.
 fn remove_empty(place: &Path, old: &Added) {
-    let paths = old.files.paths();
-    let folders = paths.flat_map(|path| path.match_indices('/').map(|(at, _)| &path[..at]));
-    let folders: BTreeSet<&str> = folders.collect();
-    for folder in folders.into_iter().rev() {
+    let all: BTreeSet<&str> = old.files.paths().flat_map(folders).collect();
+    for folder in all.into_iter().rev() {
         // Fails for one that has something else, which is meant to stay.
         if is_inside(place, folder) {
             let _ = fs::remove_dir(place.join(folder));

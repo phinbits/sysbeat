@@ -81,11 +81,16 @@ pub fn allow(prefs: &mut Prefs, module: Module) -> Result<(), PrefsError> {
     keep_allowed(prefs, all)
 }
 
+/// Whether the module with this key is of the plugin in the folder `id`.
+pub fn is_of(key: &str, id: &str) -> bool {
+    plugin_of(key) == Some(id)
+}
+
 /// Forgets where the plugin is from and what of it was allowed.
 pub fn forget(prefs: &mut Prefs, id: &str) -> Result<(), PrefsError> {
     let mut all = allowed(prefs);
     // Also of modules that only an older version had.
-    all.retain(|key, _| plugin_of(key) != Some(id));
+    all.retain(|key, _| !is_of(key, id));
     keep_allowed(prefs, all)?;
     let mut records = records(prefs);
     records.remove(id);

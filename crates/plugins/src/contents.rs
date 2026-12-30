@@ -58,8 +58,13 @@ pub fn is_old(folder: &Path) -> bool {
 
 /// The whole file, which is refused when it is too large.
 pub fn text(folder: &Path) -> Result<String, String> {
+    let file = folder.join(FILE);
+    // Before it is opened, as a pipe would then wait for good.
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(format!("{FILE} isn't a file"));
+    }
     let mut json = String::new();
-    std::fs::File::open(folder.join(FILE))
+    std::fs::File::open(file)
         .and_then(|file| file.take(SIZE + 1).read_to_string(&mut json))
         .map_err(|e| e.to_string())?;
     if json.len() as u64 > SIZE {

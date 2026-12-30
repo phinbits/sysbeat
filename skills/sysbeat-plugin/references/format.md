@@ -320,22 +320,26 @@ Put the plugin into a public GitHub repo, with `sysbeat.json` at the top or in a
 
 - `github.com/owner/repo` for a whole repo. One link brings all its modules and styles.
 - `github.com/owner/repo/tree/main/folder` for one folder of a repo, which is then the whole plugin.
-  Instead of `main` it can be any branch, tag or commit without a slash in its name.
+  Instead of `main` it can be any branch or tag without a slash in its name, or a commit that is part
+  of the repo's default branch. GitHub shows the commits of forks under the repo's address too, so any
+  other commit could be somebody else's.
 
 Adding only downloads the files. It runs nothing, and all modules are off.
 
 - **Versions:** without a branch or tag in the link, it gets the newest release, or the latest commit
   of the default branch if there is no release. A link with a branch follows that branch, and one with a
-  tag stays there. "Update" on the plugin's page looks for a newer one, only when it is pressed.
+  tag stays there. "Update" on the plugin's page looks for a newer one, only when it is pressed. It
+  still works when the repo is renamed, but refuses another repo that took over the name.
 - **After an update** all its modules are off and ask again.
 - **Changed files:** Sysbeat remembers each downloaded file and compares it when it starts, when the
-  Plugins page opens and before a module is turned on. If one was changed or is missing, all modules of
-  the plugin are off and ask again. So a script must not write into a file of the repo. Other files that
-  it makes, such as a cache, are left alone, also by an update.
+  settings, the Plugins page or the plugin's own page opens, and before a module is turned on. If one
+  was changed or is missing, all modules of the plugin are off and ask again. So a script must not write
+  into a file of the repo. Other files that it makes, such as a cache, are left alone, also by an update.
 - **What this doesn't show:** a script can load more code from the internet at each run.
 - **Limits:** 200 files, 5 MB for one and 10 MB in all, only of the plugin's folder for a link to a
   folder. No links to other files (symlinks) and no submodules. File names must work on macOS and
-  Windows.
+  Windows. No `desktop.ini`, `autorun.inf`, `.url`, `.scf`, `.lnk`, `.library-ms` or
+  `.searchConnector-ms`, which can act on Windows as soon as their folder is opened.
 - Scripts keep the permission to run that they have in git: `git update-index --chmod=+x usage.sh`
   sets it on Windows.
 

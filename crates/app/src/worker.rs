@@ -273,9 +273,12 @@ impl Worker {
             for choice in round.settings.modules.iter().filter(|c| c.enabled) {
                 let module = choice.module;
                 let data = state.data.get(&module).filter(|_| needed(module));
-                // Also those without a level on, so that what was told isn't forgotten.
                 for slot in choice.slots() {
                     let at = choice.faces[slot].alerts;
+                    // Also without a level on, so that what was told isn't forgotten.
+                    if at.is_empty() && !self.alerts.remembers((module, slot)) {
+                        continue;
+                    }
                     let reading = data.map(|d| choice.reading(&d.reading, slot));
                     current.push(((module, slot), at, reading));
                 }

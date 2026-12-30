@@ -8,9 +8,9 @@ use std::time::UNIX_EPOCH;
 use rune_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::github::LARGEST;
+use super::github::{LARGEST, LARGEST_SUM};
 use super::object;
-use super::paths::is_safe;
+use super::paths::{folders, is_safe};
 
 /// The SHA-256 of each, by its path from the plugin's folder.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,8 +20,8 @@ pub struct Files(pub BTreeMap<String, String>);
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Hash(String),
-    /// It grew past what a download can be. When it changed stands for what is in it, so that
-    /// looking at it stays cheap.
+    /// It, or all files together, grew past what a download can be. When it changed stands for what
+    /// is in it, so that looking at it stays cheap.
     Large(u64, u128),
     /// Also when something else is in its place.
     Missing,
@@ -36,8 +36,9 @@ impl State {
         }
     }
 
-    /// Never follows a link, neither at the end nor on the way.
-    fn of(folder: &Path, path: &str) -> Self {
+    /// Never follows a link, neither at the end nor on the way. It is read only if `left` has room
+    /// for it, in bytes.
+    fn of(folder: &Path, path: &str, left: &mut u64) -> Self {
         if !is_inside(folder, path) {
             return Self::Missing;
         }
@@ -48,20 +49,20 @@ impl State {
         if !about.is_file() {
             return Self::Missing;
         }
-        if about.len() > LARGEST {
+        let room = left.checked_sub(about.len());
+        let Some(room) = room.filter(|_| about.len() <= LARGEST) else {
             let at = about.modified().ok();
             let at = at.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
             return Self::Large(about.len(), at.map_or(0, |at| at.as_nanos()));
-        }
+        };
+        *left = room;
         hash_file(&file).map_or(Self::Missing, Self::Hash)
     }
 }
 
 /// Whether `folder` and every folder on the way to `path` are folders and no links.
 pub fn is_inside(folder: &Path, path: &str) -> bool {
-    let on_the_way = path
-        .match_indices('/')
-        .map(|(at, _)| folder.join(&path[..at]));
+    let on_the_way = folders(path).map(|inner| folder.join(inner));
     let mut all = [folder.to_owned()].into_iter().chain(on_the_way);
     all.all(|folder| folder.symlink_metadata().is_ok_and(|about| about.is_dir()))
 }
@@ -72,8 +73,11 @@ impl Files {
     }
 
     pub fn states(&self, folder: &Path) -> Vec<(&str, State)> {
+        let mut left = LARGEST_SUM;
         let paths = self.paths();
-        paths.map(|path| (path, State::of(folder, path))).collect()
+        paths
+            .map(|path| (path, State::of(folder, path, &mut left)))
+            .collect()
     }
 
     /// Whether those are the downloaded ones.

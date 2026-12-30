@@ -12,6 +12,9 @@ pub fn hide_window(command: &mut Command) {
 
 pub struct Process {
     child: Child,
+    /// Once it is collected. Its id may then belong to another.
+    #[cfg(unix)]
+    ended: Option<ExitStatus>,
     #[cfg(windows)]
     job: windows::Job,
 }
@@ -23,6 +26,7 @@ impl Process {
         std::os::unix::process::CommandExt::process_group(command, 0);
         Ok(Self {
             child: command.spawn()?,
+            ended: None,
         })
     }
 
@@ -34,8 +38,9 @@ impl Process {
         started
     }
 
+    /// Does nothing once it was collected.
     pub fn stop(&mut self) {
-        if let Some(group) = self.group() {
+        if let Some(group) = self.group().filter(|_| self.ended.is_none()) {
             signals::kill(group);
         }
     }
@@ -46,15 +51,16 @@ impl Process {
 
     /// Collects the command if it has ended, and stops what it left behind.
     pub fn end(&mut self) -> io::Result<Option<ExitStatus>> {
-        if !self.has_ended()? {
-            return Ok(None);
+        if self.ended.is_some() || !self.has_ended()? {
+            return Ok(self.ended);
         }
         self.stop();
         // Collecting it gives up its id.
         if let Some(group) = self.group() {
             signals::release(group);
         }
-        self.child.try_wait()
+        self.ended = self.child.try_wait()?;
+        Ok(self.ended)
     }
 
     /// Without collecting it, which would give up its id.
@@ -141,11 +147,29 @@ mod signals {
     /// Has SIGINT, SIGTERM and SIGHUP stop the watched command and end this process. For a mode
     /// that runs nothing else: the app keeps what these signals do.
     pub fn stop_on_signals() {
-        let handler = end as extern "C" fn(libc::c_int);
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            // SAFETY: the handler only uses an atomic, `kill`, `pause` and `_exit`, which are
-            // safe in a signal handler. A command starts with the default for a caught signal.
-            unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+            catch(signal);
+        }
+    }
+
+    /// Leaves one alone that is ignored, as `nohup` has it.
+    fn catch(signal: libc::c_int) {
+        if is_ignored(signal) {
+            return;
+        }
+        let handler = end as extern "C" fn(libc::c_int);
+        // SAFETY: the handler only uses an atomic, `kill`, `pause` and `_exit`, which are safe in a
+        // signal handler. A command starts with the default for a caught signal.
+        unsafe { libc::signal(signal, handler as libc::sighandler_t) };
+    }
+
+    fn is_ignored(signal: libc::c_int) -> bool {
+        // SAFETY: `now` is a valid out pointer, and all zeroes is a valid value of it. Without a new
+        // action the call only asks.
+        unsafe {
+            let mut now: libc::sigaction = std::mem::zeroed();
+            let asked = libc::sigaction(signal, std::ptr::null(), &mut now);
+            asked == 0 && now.sa_sigaction == libc::SIG_IGN
         }
     }
 
@@ -204,6 +228,43 @@ mod signals {
     fn exit(code: i32) -> ! {
         // SAFETY: takes a plain number. It runs nothing more of this process.
         unsafe { libc::_exit(code) }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn an_ignored_signal_stays_ignored() {
+            // Nothing else here uses this one.
+            let signal = libc::SIGUSR2;
+            // SAFETY: takes plain numbers, and neither of them is a handler.
+            unsafe { libc::signal(signal, libc::SIG_IGN) };
+            catch(signal);
+            assert!(is_ignored(signal));
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// `waitid` fails for a child that was collected, and its id may be another's.
+    #[test]
+    fn a_collected_command_keeps_its_status_and_is_not_asked_for_again() {
+        let mut process = Process::start(Command::new("sh").args(["-c", "exit 3"])).unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = process.end().unwrap() {
+                break status;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        process.stop();
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(process.end().unwrap(), Some(status));
     }
 }
 

@@ -10,6 +10,24 @@ fn read(json: &str) -> Result<Contents, String> {
     parse(Path::new("/plugins/alice-all"), json)
 }
 
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_file_is_not_waited_for() {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = std::env::temp_dir().join(format!("sysbeat-pipe-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let pipe = folder.join(crate::FILE);
+    let pipe = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `pipe` is a text that ends with a zero.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let (send, read) = std::sync::mpsc::channel();
+    let own = folder.clone();
+    std::thread::spawn(move || send.send(crate::contents::read(&own).map(|c| c.name)));
+    let read = read.recv_timeout(std::time::Duration::from_secs(20));
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(read, Ok(Err("sysbeat.json isn't a file".to_owned())));
+}
+
 #[test]
 fn a_file_is_one_module_or_lists() {
     let one = read(r#"{"name": "One", "command": ["a"]}"#).unwrap();

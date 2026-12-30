@@ -29,6 +29,10 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// Of a line that is shown as it came, in characters.
 const LINE: usize = 200;
 
+/// `SKILL.md` looks for "folder with a sysbeat.json" in the program, to tell whether it has this mode
+/// and reads that file. So these words must stay.
+const USAGE: &str = "Usage: sysbeat check <folder with a sysbeat.json>";
+
 /// Where it all goes, and how much is wrong.
 struct Report<'a> {
     out: &'a mut dyn Write,
@@ -55,7 +59,7 @@ impl Report<'_> {
 pub fn run(args: &[OsString]) -> bool {
     let out = &mut io::stdout();
     let [folder] = args else {
-        let _ = writeln!(out, "Usage: sysbeat {MODE} <folder of a plugin>");
+        let _ = writeln!(out, "{USAGE}");
         return false;
     };
     // A caller's time limit ends this process, and must not leave the command running.
@@ -83,9 +87,25 @@ fn check(folder: &Path, patience: Duration, out: &mut dyn Write) -> bool {
 fn full(folder: &Path) -> io::Result<PathBuf> {
     let full = std::path::absolute(folder)?;
     match full.file_name() {
-        Some(_) => Ok(full),
+        Some(_) => Ok(as_on_disk(full)),
         None => full.canonicalize(),
     }
+}
+
+/// With the folder's name as the disk has it, which may differ from `full` in upper and lower case.
+/// Unlike `canonicalize`, this keeps the name of a link.
+fn as_on_disk(full: PathBuf) -> PathBuf {
+    let (Some(name), Some(parent)) = (full.file_name(), full.parent()) else {
+        return full;
+    };
+    let entries = std::fs::read_dir(parent).ok().filter(|_| full.exists());
+    let names = entries.into_iter().flatten().flatten();
+    let names: Vec<OsString> = names.map(|entry| entry.file_name()).collect();
+    if names.iter().any(|known| known == name) {
+        return full;
+    }
+    let same = names.iter().find(|known| known.eq_ignore_ascii_case(name));
+    same.map_or_else(|| full.clone(), |same| parent.join(same))
 }
 
 fn check_folder(folder: &Path, patience: Duration, report: &mut Report) {

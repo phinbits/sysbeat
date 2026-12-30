@@ -10,7 +10,7 @@ use crate::added::Records;
 use crate::manifest::Manifest;
 use crate::output::Output;
 use crate::text::shown;
-use crate::{bundled, find, module, uses};
+use crate::{bundled, find, module, usage, uses};
 
 /// Stands in for every level.
 const MADE_UP: f32 = 42.0;
@@ -24,7 +24,13 @@ pub(super) fn say(manifest: &Manifest, module: Module, (line, report): (&str, &m
         }
     };
     if let Ok(json) = rune_json::parse_owned(line) {
-        keys::unknown(&json, &keys::OUTPUT, (" in the output", report));
+        let own: &[&str] = if manifest.is_usage() {
+            &[usage::FAILED]
+        } else {
+            &[]
+        };
+        let known = [&keys::OUTPUT, own].concat();
+        keys::unknown(&json, &known, (" in the output", report));
         limits(manifest, &json, report);
     }
     values(module, &output.reading, report);
@@ -72,6 +78,13 @@ fn values(module: Module, reading: &Reading, report: &mut Report) {
     }
     if text == DASH && !known {
         report.problem("the gauge would show no value");
+    }
+    // Only a module with a percentage has alerts.
+    let bare = module.alert.is_some() && module.percent(reading).is_none();
+    if bare && text != DASH && !known {
+        report.warn(
+            "percent is true, but the output has no percent, so the bar, chart and alerts have nothing to show",
+        );
     }
 }
 

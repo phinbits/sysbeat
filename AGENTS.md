@@ -72,7 +72,8 @@ Keep the main page lean: a new setting goes onto the page it belongs to, not a n
 gauge looks goes onto the style pages, which share their rows (`style_rows.rs`, `color_row.rs`). What a
 module or limit does goes onto its own page. A number of the user's own is typed into the one small
 field (`typed.rs`), which takes the place of what it sets, so that no page gets longer. A level can be
-turned on beside others, and `Alerts` tells each once: turning one on or off repeats nothing.
+turned on beside others, and `Alerts` tells each once: turning one on or off repeats nothing while
+the gauge is read.
 
 ## Profiles
 
@@ -148,7 +149,8 @@ where the app keeps plugins. README.md only introduces plugins and links there.
 - `sysbeat check <folder>` (`check.rs`) is for whoever writes a plugin. `main` enters it before anything
   of the app. It reads with the app's own code, runs each command once and reads no settings. A new key
   goes into its list of known ones too (`check/keys.rs`). On unix it catches SIGINT, SIGTERM and SIGHUP
-  to stop the running command (`process.rs`). The app and `sysbeat usage` catch none.
+  to stop the running command (`process.rs`), unless they were set to be ignored. The app and
+  `sysbeat usage` catch none.
 
 ## Plugins from GitHub
 
@@ -158,18 +160,27 @@ is a stranger's, so all of it is untrusted.
 - `Link` takes a link apart and checks each piece. Every address is built from those pieces, and reaches
   `curl` on its standard input. Nothing from outside is ever an argument, and only HTTPS is followed.
 - The list of files is checked before anything is downloaded: names (`paths.rs`), sizes, no symlinks, no
-  submodules. Files are downloaded under numbers and get their names in a folder of the app's own.
+  submodules, nothing that Windows acts on when it shows the folder. Files are downloaded under numbers
+  and get their names in a folder of the app's own.
 - A download goes into `incoming` beside the plugins folder, never into it. It is read there with the
   app's own code, and moved only when it is good. What a crash leaves there goes at the next start.
+- A link's name is looked up as a tag, then as a branch. A commit counts only as part of the default
+  branch (`own_commit`), because GitHub serves the commits of all forks under the repo's own address.
+- A name can go to another owner, so the record has GitHub's id of the repo (`repo_id`), and an update
+  from another one is refused. A record without an id gets it with the next update.
 - An update replaces only downloaded files, and puts the old ones back if one can't be replaced
-  (`swap.rs`). `Monitor::take_away` first waits until nothing of the old version runs.
+  (`swap.rs`). Meanwhile they are in `<name>-old-<number>` beside the plugins folder. What can't go
+  back, or is there after a crash, stays there as the only copy. `Monitor::take_away` first waits until nothing of
+  the old version runs.
 - Where a plugin is from stays in the app's settings. A file in its folder could claim anything.
 
 ## Bundled plugins
 
 The usage modules are plugins in the public format (`bundled.rs`). Their program `sysbeat` is the app
 itself in its helper mode, `sysbeat usage <tool> [account]` (`usage.rs`), which `main` enters before
-anything of the app. It prints one line and ends.
+anything of the app. It prints one line and ends. The line of a failed check has `failed`, by which
+`recent.rs` knows when to ask again. That key isn't part of the format: from any other command it is
+ignored.
 
 "Customize" on their page makes a plugin of the user's own that only says `based_on`, so their names,
 like their bars' ids, must not change.

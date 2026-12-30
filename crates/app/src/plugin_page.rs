@@ -16,10 +16,6 @@ use crate::settings_page::{HINT, hint, notes};
 const LETTERS: usize = 36;
 const LINE: f32 = 20.0;
 
-fn plugin<'a>(popup: &'a Popup, id: &str) -> Option<&'a Plugin> {
-    popup.plugins.iter().find(|p| p.id == id)
-}
-
 /// The names of its styles, as many in a line as fit.
 fn styles(plugin: &Plugin) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
@@ -36,7 +32,7 @@ fn styles(plugin: &Plugin) -> Vec<String> {
 }
 
 pub fn height(popup: &Popup, id: &str) -> f32 {
-    let Some(plugin) = plugin(popup, id) else {
+    let Some(plugin) = popup.plugin(id) else {
         return 0.0;
     };
     let modules = popup.modules_of(id).len();
@@ -51,7 +47,7 @@ pub fn height(popup: &Popup, id: &str) -> f32 {
 
 pub fn view(popup: &Popup, id: &'static str, paint: Paint) -> El {
     let page = col().key("plugin").w_full();
-    let Some(plugin) = plugin(popup, id) else {
+    let Some(plugin) = popup.plugin(id) else {
         return page;
     };
     let settings = popup.edited();

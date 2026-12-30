@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rune_json::Value;
 
-use super::paths::{clash, encoded, is_safe};
+use super::paths::{acts_when_seen, clash, encoded, is_safe};
 use super::{Link, Version};
 use crate::text::shown;
 use crate::{FILE, OLD_FILE};
@@ -13,9 +13,9 @@ use crate::{FILE, OLD_FILE};
 const MOST_FILES: usize = 200;
 /// Of one file and of all, in bytes.
 pub const LARGEST: u64 = 5 * 1024 * 1024;
-const LARGEST_SUM: u64 = 10 * 1024 * 1024;
+pub const LARGEST_SUM: u64 = 10 * 1024 * 1024;
 /// Of a path in a message, in characters.
-const SHOWN: usize = 60;
+pub const SHOWN: usize = 60;
 
 /// The network, which tests replace.
 pub trait Fetch {
@@ -37,24 +37,10 @@ pub struct Entry {
 
 /// The version that `link` stands for now, and the hash of the tree of its files.
 pub fn version(fetch: &dyn Fetch, link: &Link) -> Result<(Version, String), String> {
-    let commit = |at: &str| ask(fetch, link, &format!("commits/{at}?per_page=1"));
     let (tag, found) = match &link.at {
-        // A branch or a commit if there is no such tag.
-        Some(at) => match commit(&tag_ref(at))? {
-            Some(found) => (Some(at.clone()), Some(found)),
-            None => (None, commit(&encoded(at))?),
-        },
-        None => match ask(fetch, link, "releases/latest")? {
-            Some(release) => {
-                let tag = text(&release, "tag_name").filter(|tag| is_tag(tag));
-                let tag = tag.ok_or("GitHub gave no usable name of the release")?;
-                let found = commit(&tag_ref(&tag))?;
-                (Some(tag), found)
-            }
-            None => (None, commit("HEAD")?),
-        },
+        Some(at) => named(fetch, link, at)?,
+        None => newest(fetch, link)?,
     };
-    let found = found.ok_or_else(|| missing(link))?;
     let details = found.get("commit");
     let tree = details.and_then(|c| text(c.get("tree")?, "sha"));
     let date = details.and_then(|c| text(c.get("committer")?, "date"));
@@ -69,18 +55,76 @@ pub fn version(fetch: &dyn Fetch, link: &Link) -> Result<(Version, String), Stri
     Ok((Version { commit, tag, date }, tree))
 }
 
+/// The newest release, or the latest commit without one.
+fn newest(fetch: &dyn Fetch, link: &Link) -> Result<(Option<String>, Value), String> {
+    let Some(release) = ask(fetch, link, "/releases/latest")? else {
+        let latest = commit(fetch, link, "HEAD")?;
+        return Ok((None, latest.ok_or_else(|| missing(link))?));
+    };
+    let tag = text(&release, "tag_name").filter(|tag| is_tag(tag));
+    let tag = tag.ok_or("GitHub gave no usable name of the release")?;
+    let found = commit(fetch, link, &full_ref("tags", &tag))?;
+    let gone = || format!("Its latest release has no tag {}", shown(&tag, SHOWN));
+    let found = found.ok_or_else(gone)?;
+    Ok((Some(tag), found))
+}
+
+/// The tag, else the branch, else the commit called `at`.
+fn named(fetch: &dyn Fetch, link: &Link, at: &str) -> Result<(Option<String>, Value), String> {
+    if let Some(found) = commit(fetch, link, &full_ref("tags", at))? {
+        return Ok((Some(at.to_owned()), found));
+    }
+    let found = match commit(fetch, link, &full_ref("heads", at))? {
+        Some(found) => found,
+        None => own_commit(fetch, link, at)?,
+    };
+    Ok((None, found))
+}
+
+/// Only one that is part of the default branch: GitHub serves the commits of every fork under the
+/// address of the repo itself.
+fn own_commit(fetch: &dyn Fetch, link: &Link, at: &str) -> Result<Value, String> {
+    // The first page would also list all files that differ.
+    let question = format!("/compare/HEAD...{}?per_page=1&page=2", encoded(at));
+    let compared = ask(fetch, link, &question)?.ok_or_else(|| missing(link))?;
+    match text(&compared, "status").as_deref() {
+        // What it has in common with the branch is then the commit itself.
+        Some("behind" | "identical") => {
+            let own = compared.get("merge_base_commit").cloned();
+            own.ok_or_else(|| ODD.to_owned())
+        }
+        Some("ahead" | "diverged") => Err(format!(
+            "The commit {at} isn't part of the repo's default branch, so it may be somebody else's"
+        )),
+        _ => Err(ODD.into()),
+    }
+}
+
+/// `None` if the repo has no such commit.
+fn commit(fetch: &dyn Fetch, link: &Link, at: &str) -> Result<Option<Value>, String> {
+    ask(fetch, link, &format!("/commits/{at}?per_page=1"))
+}
+
+/// GitHub's own number of the repo. It stays when the repo is renamed, and no other repo gets it.
+pub fn repo_id(fetch: &dyn Fetch, link: &Link) -> Result<u64, String> {
+    let repo = ask(fetch, link, "")?.ok_or_else(|| missing(link))?;
+    let id = repo.get("id").and_then(Value::as_u64);
+    id.ok_or_else(|| ODD.to_owned())
+}
+
 const ODD: &str = "GitHub gave an answer that Sysbeat doesn't know";
 
 fn missing(link: &Link) -> String {
     match &link.at {
-        Some(at) => format!("GitHub has no public repo there with a branch or tag {at}"),
+        Some(at) => format!("GitHub has no public repo there with a branch, tag or commit {at}"),
         None => "GitHub has no public repo there".into(),
     }
 }
 
-/// With its slashes spelled out, as all of it is one part of the address.
-fn tag_ref(tag: &str) -> String {
-    format!("tags%2F{}", encoded(tag).replace('/', "%2F"))
+/// Of a tag or a branch (`heads`), so that the name can't mean anything else. Its slashes are spelled
+/// out, as all of it is one part of the address.
+fn full_ref(kind: &str, name: &str) -> String {
+    format!("{kind}%2F{}", encoded(name).replace('/', "%2F"))
 }
 
 /// What git allows, roughly.
@@ -127,7 +171,7 @@ fn text(json: &Value, key: &str) -> Option<String> {
 
 /// The files of the plugin in the tree `hash`, all of which can be taken.
 pub fn files(fetch: &dyn Fetch, link: &Link, hash: &str) -> Result<Vec<Entry>, String> {
-    let tree = ask(fetch, link, &format!("git/trees/{hash}?recursive=1"))?;
+    let tree = ask(fetch, link, &format!("/git/trees/{hash}?recursive=1"))?;
     let tree = tree.ok_or_else(|| missing(link))?;
     if tree.get("truncated").and_then(Value::as_bool) != Some(false) {
         return Err("That repo is too large".into());
@@ -172,6 +216,11 @@ fn entry(path: &str, json: &Value) -> Result<Option<Entry>, String> {
     if !is_safe(path) {
         return Err(format!(
             "It has a file with a name that can't be used, {shown}"
+        ));
+    }
+    if acts_when_seen(path) {
+        return Err(format!(
+            "It has a file that can act when its folder is opened, {shown}"
         ));
     }
     let size = json.get("size").and_then(Value::as_u64).ok_or(ODD)?;

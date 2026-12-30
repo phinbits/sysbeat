@@ -49,6 +49,9 @@ pub struct Version {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Added {
     pub link: Link,
+    /// GitHub's number of the repo, as anybody can take a name that was given up. `None` if it was
+    /// saved without one.
+    repo_id: Option<u64>,
     pub version: Version,
     /// Tells two downloads of the same version apart, so that what was allowed for one isn't for
     /// the next.
@@ -102,6 +105,10 @@ impl Added {
         let text = |key: &str| value.get(key)?.as_str().map(str::to_owned);
         Some(Self {
             link: Link::parse(&text("link")?).ok()?,
+            repo_id: match value.get("repo_id") {
+                Some(id) => Some(id.as_u64()?),
+                None => None,
+            },
             version: Version {
                 commit: text("commit").filter(|c| github::is_hash(c))?,
                 tag: text("tag"),
@@ -122,6 +129,9 @@ impl Added {
         ];
         if let Some(tag) = &self.version.tag {
             fields.push(("tag", tag.as_str().into()));
+        }
+        if let Some(id) = self.repo_id {
+            fields.push(("repo_id", id.into()));
         }
         object(
             fields
