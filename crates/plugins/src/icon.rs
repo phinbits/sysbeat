@@ -1,0 +1,102 @@
+//! The optional `icon` key: an SVG file of the plugin, drawn in the theme's one colour. The file is a
+//! stranger's, so only what Rune's filter makes of it goes on to be drawn.
+
+use std::io::Read;
+use std::path::Path;
+
+use rune_core::svg_sanitize::{SvgDiagnostic, SvgDiagnosticKind, SvgLimits, sanitize_svg};
+use rune_json::Value;
+
+use crate::added::{is_safe, no_link_to};
+use crate::text::shown;
+use crate::{based_on, bundled};
+
+pub const KEY: &str = "icon";
+/// The app stays idle, so nothing in an icon moves.
+const LIMITS: SvgLimits = SvgLimits {
+    max_animations: 0,
+    ..SvgLimits::DEFAULT_ICON
+};
+/// Of what the filter says, which may quote the file.
+const SAID: usize = 120;
+
+/// The icon of a module or of a whole plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Icon {
+    /// The file, or whose it is, as `check` says it.
+    pub from: String,
+    /// A whole `<svg>` with its `viewBox`.
+    pub drawing: String,
+}
+
+/// A module's: its own, else that of the bundled plugin it is based on. `json` is what its file
+/// says, before [`based_on`] completes it.
+pub fn of(folder: &Path, json: &Value) -> Result<Option<Icon>, String> {
+    if let Some(own) = own(folder, json)? {
+        return Ok(Some(own));
+    }
+    let base = json.get(based_on::KEY).and_then(Value::as_str);
+    base.map_or(Ok(None), bundled::icon)
+}
+
+/// The one that `json` names itself.
+pub fn own(folder: &Path, json: &Value) -> Result<Option<Icon>, String> {
+    let Some(value) = json.get(KEY) else {
+        return Ok(None);
+    };
+    let path = value.as_str();
+    let path = path.filter(|path| path.ends_with(".svg") && is_safe(path));
+    let path = path.ok_or("icon isn't the path of an .svg file in the plugin's folder")?;
+    let drawing = drawing(&read(folder, path)?).map_err(|why| format!("{path} {why}"))?;
+    Ok(Some(Icon {
+        from: path.to_owned(),
+        drawing,
+    }))
+}
+
+/// Follows no link in the plugin's folder, and reads no more than the filter takes.
+fn read(folder: &Path, path: &str) -> Result<String, String> {
+    if !no_link_to(folder, path) {
+        return Err(format!("{path} is in a folder that is missing or a link"));
+    }
+    let file = folder.join(path);
+    let cant = |error: std::io::Error| format!("{path}: {error}");
+    // Before it is opened, as a pipe would then wait for good.
+    if !file.symlink_metadata().map_err(cant)?.is_file() {
+        return Err(format!("{path} isn't a file"));
+    }
+    let largest = LIMITS.max_svg_bytes;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|file| file.take(largest as u64 + 1).read_to_end(&mut bytes))
+        .map_err(cant)?;
+    if bytes.len() > largest {
+        return Err(format!("{path} is over {} KiB", largest / 1024));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{path} isn't text"))
+}
+
+/// What an SVG image is drawn as, or why it can't be an icon, to follow its name.
+pub fn drawing(svg: &str) -> Result<String, String> {
+    let svg = sanitize_svg(svg, &LIMITS).map_err(|why| refused(&why))?;
+    // The filter writes every colour as "#…". Its `is_color` misses that of a `color` attribute.
+    if svg.body.contains("=\"#") {
+        return Err(OWN_COLOURS.to_owned());
+    }
+    let (view, body) = (svg.view, svg.body);
+    Ok(format!(r#"<svg viewBox="0 0 {view} {view}">{body}</svg>"#))
+}
+
+const OWN_COLOURS: &str = "has colours of its own, use currentColor";
+
+fn refused(why: &SvgDiagnostic) -> String {
+    let element = why.element.as_deref().unwrap_or_default();
+    if matches!(element, "animate" | "animateTransform" | "set") {
+        return "is animated, which an icon can't be".to_owned();
+    }
+    let paint = matches!(why.attribute.as_deref(), Some("fill" | "stroke" | "color"));
+    if paint && why.kind == SvgDiagnosticKind::InvalidValue {
+        return OWN_COLOURS.to_owned();
+    }
+    format!("can't be used: {}", shown(&why.message, SAID))
+}

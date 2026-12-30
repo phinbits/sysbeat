@@ -17,13 +17,14 @@ use crate::profiles_page::Ending;
 use crate::settings::Settings;
 use crate::typed::Field;
 
+mod icons;
 mod shared;
 
 use shared::{LINKED, LONG, LONGEST, OWN_LOOKS, ROUTER, add_shared};
 
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 66] = [
+pub const ALL: [Scene; 69] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -363,6 +364,9 @@ pub const ALL: [Scene; 66] = [
         popup.plugins[0].added = LINKED.plugin().added;
         popup.show(Page::Plugin(OWN_LOOKS.folder, None));
     }),
+    ("icons-overview", icons::overview),
+    ("icons-settings", icons::settings),
+    ("icons-plugins", icons::plugins),
 ];
 
 /// The CPU's page with these levels on.

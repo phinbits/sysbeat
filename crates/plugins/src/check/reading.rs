@@ -113,11 +113,7 @@ fn neighbours(folder: &Path) -> Vec<Module> {
 pub(super) fn made_up(folder: &Path, keys: &[String]) -> String {
     const PLAIN: Module = Module::new(&Info::PERCENT);
     let mut known = folder.parent().map(neighbours).unwrap_or_default();
-    let bundled = bundled::names()
-        .filter_map(bundled::json)
-        .zip(bundled::names());
-    let bundled = bundled.filter_map(|(json, name)| Manifest::parse(Path::new(name), json).ok());
-    known.extend(bundled.flatten().map(module));
+    known.extend(bundled::all_manifests().map(module));
     let used = keys.iter().map(|key| {
         let found = known.iter().find(|m| m.key == key).copied();
         let found = found.unwrap_or(PLAIN);

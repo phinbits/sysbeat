@@ -20,6 +20,8 @@ fn parse(json: &str) -> Result<Manifest, String> {
     all(json).map(|mut manifests| manifests.remove(0))
 }
 
+mod icons;
+
 #[test]
 fn a_manifest_describes_a_module_that_starts_off() {
     let info = parse(r#"{"name": "Weather", "command": ["./run.sh", "-v"], "chars": 5}"#)

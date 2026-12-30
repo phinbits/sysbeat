@@ -1051,6 +1051,7 @@ name = "sysbeat-plugins"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rune-core",
  "rune-json",
  "sha2",
  "sysbeat-core",

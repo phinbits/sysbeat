@@ -377,3 +377,20 @@ fn what_a_cut_off_download_left_is_tidied() {
     tidy(&place.plugins());
     assert_eq!(place.listed(), ["plugins"]);
 }
+
+#[test]
+fn a_bad_icon_is_refused_before_anything_is_replaced() {
+    let (place, mut records) = (Place::new(), Records::new());
+    let fake = router();
+    place.add(&fake, &mut records).unwrap();
+    let (allowed, before) = (place.approval(&records), place.listed());
+    let json = r#"{"name": "Router", "command": ["./usage.sh"], "icon": "a.svg"}"#;
+    let red = r#"<svg viewBox="0 0 16 16"><path d="M1 1h2" fill="red"/></svg>"#;
+    fake.release(LATER, &[("sysbeat.json", json), ("a.svg", red)]);
+    let why = place.update(&fake, &mut records).unwrap_err();
+    assert_eq!(why, "a.svg has colours of its own, use currentColor");
+    assert_eq!(
+        (place.approval(&records), place.listed()),
+        (allowed, before)
+    );
+}

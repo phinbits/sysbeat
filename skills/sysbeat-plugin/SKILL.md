@@ -87,7 +87,7 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
    - For anything else, make a new folder with a `sysbeat.json` and its script.
 4. **Write it.** A script named in `command` as `./name.sh` needs `chmod +x`. It starts in the plugin's
    folder. If it needs a tool such as `jq`, see that it is installed. When it fails, it can print
-   `{"detail": "why"}`, which the app shows.
+   `{"detail": "why"}`, which the app shows. An [icon](references/format.md#icon) of its own is optional.
 5. **Check it**, and fix until it says `OK` and no warning is left that you didn't mean:
 
    ```sh

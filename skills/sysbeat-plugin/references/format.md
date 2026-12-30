@@ -26,6 +26,7 @@ The file has one of two shapes:
 | `name` | Required, unless `based_on` gives it. Up to 24 characters. |
 | `command` | Required, unless `based_on` gives it. The program and its arguments, up to 300 characters in all. |
 | `label` | Up to 4 characters for the gauge. Made from the name if left out. |
+| `icon` | An SVG file in the plugin's folder, see [Icon](#icon). |
 | `interval` | Seconds between runs, 10 by default. "Check every" on its page makes that longer: 2, 4 or 8 times, or any number of minutes up to a day. Only `sysbeat usage` commands can also run more often, down to every 5 minutes. |
 | `percent` | `true` if it reports a percentage, which adds a bar, a chart and alerts. |
 | `chars` | Room for the value in the gauge, 3 to 10 characters, 4 by default. |
@@ -96,7 +97,8 @@ A plugin with lists can have up to 8 modules and up to 8 styles, and needs at le
 }
 ```
 
-- The top `name` is required, up to 24 characters. The keys of a module don't go there.
+- The top `name` is required, up to 24 characters. The keys of a module don't go there, but for
+  [`icon`](#icon).
 - A module has an `id` (up to 32 letters, digits, - and _) and any of the [keys](#keys) above, `based_on`
   too, but not `instances`. It is turned on by itself and has its own page.
 - **Keep every `id` the same between versions.** The user's settings are saved by it. Changing from one
@@ -129,6 +131,44 @@ percentage up:
 { "name": "Quota", "command": ["./quota.sh"], "percent": true, "colors": [[0, "green"], [70, "#ffaa00"], [95, "red"]] }
 ```
 
+### Icon
+
+`"icon": "icon.svg"` draws a module with an SVG image of the plugin instead of the plug. It is the
+image's path from the plugin's folder, with `/` for folders in it. It is shown in the popup's lists and
+overview, not in the menu bar, on the taskbar or in the widget, and not on the page that asks before a
+plugin is turned on.
+
+It can stand in a file that is one module, in an entry of `modules`, and at the top of a file with
+lists, where it is the plugin's own. A module gets the first of these:
+
+1. its own,
+2. that of the bundled plugin it is `based_on`,
+3. the plugin's,
+4. the plug.
+
+All `instances` share their module's icon.
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 13.75h10M8 10.75v-8.5"/>
+</svg>
+```
+
+It is drawn at 14 points in one colour, which follows the theme. The image needs a `viewBox`, or a
+`width` and a `height`. It is at most 32 KiB.
+
+- **Colours:** `currentColor`, `none`, `transparent` or no colour at all. A colour of its own, such as
+  `#000`, `red`, `black` or `rgb()`, is refused.
+- **Shapes only:** `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon` and `g`, with their
+  plain attributes. No script, style sheet, text, image, gradient, mask or reference to anything.
+  Remove what an editor adds of its own, such as `<defs>`, `<metadata>` and attributes with a `:`.
+- **No animation.**
+- The path follows the file name rules of [Sharing a plugin](#sharing-a-plugin). Neither the image
+  nor a folder on the way to it may be a link. The plugin's folder itself may be one.
+
+A bad icon is an error like any other wrong value: the module can't be used, and the note says why.
+Draw your own rather than a company's logo, which is a trademark.
+
 ### Based on a bundled plugin
 
 With `based_on`, a plugin takes every top-level key that it doesn't have from a bundled plugin, so it
@@ -143,6 +183,7 @@ that it does have replaces the bundled one as a whole: to change one bar, write 
   that module's page makes such a file, with `based_on` alone. In any other folder it is one more plugin.
 - It is your own plugin: it is off until you allow its command. In
   the bundled one's place with the same command, a module that was on stays on.
+- The bundled one's [icon](#icon) comes along, unless the file has one of its own.
 - `label` and the bars' `id`s come from the bundled one too. A new `command` may report its `bars`,
   or set `bars` to its own.
 

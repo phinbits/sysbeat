@@ -37,6 +37,24 @@ fn has(out: &str, line: &str) {
 }
 
 #[test]
+fn the_icon_is_said_and_a_bad_one_is_a_problem() {
+    let plugins = Plugins::new("icon");
+    let svg = r#"<svg viewBox="0 0 16 16"><path d="M1 1h2"/></svg>"#;
+    plugins.write("a", "a.svg", svg);
+    let list = r#"{"name": "All", "icon": "a.svg", "modules": [
+        {"id": "a", "name": "A", "command": ["sysbeat-none"]},
+        {"id": "b", "based_on": "claude", "command": ["sysbeat-none"]}]}"#;
+    let (_, out) = checked(&plugins.write("a", FILE, list), PATIENCE);
+    assert_eq!(out.matches("  icon: a.svg").count(), 2, "{out}");
+    has(&out, "icon: the one of claude");
+    assert!(!out.contains("unknown key"), "{out}");
+    let bad = r#"{"name": "A", "command": ["a"], "icon": "no.svg"}"#;
+    let (ok, out) = checked(&plugins.write("a", FILE, bad), PATIENCE);
+    assert!(!ok && !out.contains("unknown key"), "{out}");
+    assert!(out.contains("problem: Plugin a: no.svg: "), "{out}");
+}
+
+#[test]
 fn a_folder_without_a_plugin_is_a_problem() {
     let plugins = Plugins::new("none");
     let folder = plugins.write("a", "notes.txt", "");
@@ -127,6 +145,11 @@ fn the_bundled_plugins_and_the_examples_have_only_known_keys() {
     assert!(all.len() > 8, "{}", all.len());
     let plugins = Plugins::new("keys");
     for json in all {
+        plugins.write(
+            "a",
+            "icon.svg",
+            include_str!("../../../../plugins/claude/icon.svg"),
+        );
         let folder = plugins.write("a", FILE, json);
         contents::read(&folder).unwrap_or_else(|why| panic!("{why}: {json}"));
         let mut out = Vec::new();

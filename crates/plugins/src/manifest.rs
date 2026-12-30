@@ -5,12 +5,15 @@ use rune_json::Value;
 use sysbeat_core::{Alert, BarInfo, Coloring, Graph, Info, Part};
 
 use crate::colors;
+#[cfg(test)]
+use crate::contents;
 use crate::declared::{self, Bar, Setting};
+use crate::icon::{self, Icon};
 use crate::instances::{Instance, instances};
 use crate::runner::Runner;
 use crate::text::{shown, shown_text};
 use crate::uses::uses;
-use crate::{KEY, based_on, contents, tools, usage};
+use crate::{KEY, based_on, tools, usage};
 
 const INTERVAL: u64 = 10;
 const LONGEST_INTERVAL: u64 = 24 * 60 * 60;
@@ -43,6 +46,8 @@ pub struct Manifest {
     pub options: Vec<Setting>,
     /// Keys of the modules whose readings the command gets.
     pub uses: Vec<String>,
+    /// Without one it is drawn with the plug.
+    pub icon: Option<Icon>,
     /// The plugin's name if it comes with the app.
     pub bundled: Option<&'static str>,
     /// For a plugin added by link, what stands for its version and files.
@@ -50,14 +55,18 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// A file that is one module, or one for each entry of `instances`.
+    /// A file that is one module, or one for each entry of `instances`, as `contents` reads one.
+    #[cfg(test)]
     pub fn parse(folder: &Path, json: &str) -> Result<Vec<Self>, String> {
-        Self::whole(folder, &based_on::resolve(contents::object(json)?)?)
+        let json = contents::object(json)?;
+        let icon = icon::of(folder, &json)?;
+        Self::whole(folder, &based_on::resolve(json)?, icon)
     }
 
-    /// The same of what is already read and completed.
-    pub fn whole(folder: &Path, json: &Value) -> Result<Vec<Self>, String> {
-        let base = Self::one(folder, folder_id(folder)?, json)?;
+    /// A file that is one module, or one for each entry of `instances`, once read and completed.
+    pub fn whole(folder: &Path, json: &Value, icon: Option<Icon>) -> Result<Vec<Self>, String> {
+        let mut base = Self::one(folder, folder_id(folder)?, json)?;
+        base.icon = icon;
         let all = match instances(json)? {
             None => vec![base],
             Some(list) => {
@@ -75,8 +84,10 @@ impl Manifest {
             if json.get("instances").is_some() {
                 return Err("an entry of modules can't have instances".into());
             }
+            let icon = icon::of(folder, json)?;
             let json = based_on::resolve(json.clone())?;
-            Self::one(folder, format!("{}.{id}", folder_id(folder)?), &json)
+            let own = Self::one(folder, format!("{}.{id}", folder_id(folder)?), &json)?;
+            Ok(Self { icon, ..own })
         };
         read()
             .map(Self::paced)
@@ -104,6 +115,7 @@ impl Manifest {
             bars: declared::bars(json, percent)?,
             options: declared::options(json)?,
             uses: uses(json)?,
+            icon: None,
             bundled: None,
             stamp: None,
         })
@@ -170,12 +182,14 @@ impl Manifest {
         let manifest = self.clone();
         let start = move || Runner::start(&manifest);
         let command = display(&self.command);
+        let drawn = self.icon.as_ref().map(|icon| leak(icon.drawing.clone()));
         // On a line of its own, so that no command alone can read the same.
         let stamped = self.stamp.as_ref().map(|s| format!("{command}\n{s}"));
         let described = Info {
             key: leak(format!("{KEY}{}", self.id)),
             name: leak(self.name.clone()),
             label: leak(self.label.clone()),
+            icon: drawn.unwrap_or(Info::PERCENT.icon),
             width: self.chars as f32 * CHAR_WIDTH,
             enabled: false,
             colors: self.colors,

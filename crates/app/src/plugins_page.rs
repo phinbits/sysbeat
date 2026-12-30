@@ -127,7 +127,7 @@ pub fn module_row(choice: Choice, paint: Paint) -> El {
 /// The name of a plugin that has a page, and how many of its modules are on.
 fn plugin_row((plugin, settings): (&Plugin, &Settings), paint: Paint) -> El {
     // The plug that all outside plugins share.
-    const ANY: Module = Module::new(&Info::PERCENT);
+    let icon = plugin.icon.as_deref().unwrap_or(Info::PERCENT.icon);
     let theme = paint.theme;
     let modules = settings.modules.iter().filter(|c| plugin.has(c.module));
     let (count, on) = (
@@ -145,7 +145,7 @@ fn plugin_row((plugin, settings): (&Plugin, &Settings), paint: Paint) -> El {
     let label = |s: String| text(s).font(BODY);
     linked_row(id, format!("{}: {state}", plugin.name), paint)
         .on_press(move |popup: &mut Popup| popup.go(Page::Plugin(id, popup.who())))
-        .child(icons::of(ANY, paint))
+        .child(icons::drawn(icon, paint))
         .child(
             label(plugin.name.clone())
                 .color(theme.text)

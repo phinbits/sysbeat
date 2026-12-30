@@ -11,6 +11,7 @@ pub mod check;
 mod colors;
 mod contents;
 mod declared;
+mod icon;
 mod instances;
 mod manifest;
 mod output;
@@ -28,6 +29,7 @@ pub use added::{
     records, records_json, remove, tidy,
 };
 pub use bundled::customize;
+pub use icon::drawing;
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -36,6 +38,7 @@ use std::sync::{Mutex, PoisonError};
 use sysbeat_core::Module;
 
 pub use colors::{colors, colors_json};
+use contents::Contents;
 use manifest::Manifest;
 pub use styles::{SharedStyle, StyleValues};
 use text::shown;
@@ -67,6 +70,8 @@ pub struct Plugin {
     /// Whether its file has lists.
     pub list: bool,
     pub styles: Vec<SharedStyle>,
+    /// The drawing of its own, for its page's row.
+    pub icon: Option<String>,
     /// Where it is from, if it was added by link.
     pub added: Option<Added>,
     /// Whether its files aren't the downloaded ones any more.
@@ -133,6 +138,7 @@ fn look_into(folder: &Path, (id, added): (&str, Option<&Added>), found: &mut Fou
             name: contents.as_ref().map_or(id, |c| &c.name).to_owned(),
             list: contents.as_ref().is_ok_and(|c| c.list),
             styles: contents.as_ref().map_or(Vec::new(), |c| c.styles.clone()),
+            icon: contents.as_ref().ok().and_then(Contents::drawing),
             added: added.cloned(),
             changed: stamp.as_ref().is_some_and(|(_, changed)| *changed),
         });

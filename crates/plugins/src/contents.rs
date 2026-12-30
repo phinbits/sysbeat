@@ -6,6 +6,7 @@ use std::path::Path;
 use rune_json::Value;
 
 use crate::declared::{entries, unique};
+use crate::icon::{self, Icon};
 use crate::manifest::{Manifest, NAME, folder_id};
 use crate::styles::SharedStyle;
 use crate::text::shown_text;
@@ -41,6 +42,14 @@ pub struct Contents {
     pub list: bool,
     pub modules: Vec<Manifest>,
     pub styles: Vec<SharedStyle>,
+    /// The plugin's own: the list file's, or that of its one module.
+    pub icon: Option<Icon>,
+}
+
+impl Contents {
+    pub fn drawing(&self) -> Option<String> {
+        self.icon.as_ref().map(|icon| icon.drawing.clone())
+    }
 }
 
 /// What the plugin in `folder` holds.
@@ -91,9 +100,11 @@ pub fn parse(folder: &Path, json: &str) -> Result<Contents, String> {
     if is_list(&json) {
         return lists(folder, &json);
     }
+    let icon = icon::of(folder, &json)?;
     let json = based_on::resolve(json)?;
     Ok(Contents {
-        modules: Manifest::whole(folder, &json)?,
+        modules: Manifest::whole(folder, &json, icon.clone())?,
+        icon,
         name: shown_text(&json, "name", NAME)?.unwrap_or_default(),
         ..Contents::default()
     })
@@ -104,7 +115,8 @@ fn lists(folder: &Path, json: &Value) -> Result<Contents, String> {
         return Err(format!("{key} belongs in an entry of {MODULES}"));
     }
     let name = shown_text(json, "name", NAME)?.ok_or("name is missing")?;
-    let modules = match json.get(MODULES) {
+    let icon = icon::own(folder, json)?;
+    let mut modules = match json.get(MODULES) {
         None => Vec::new(),
         Some(list) => {
             let all = entries(list, (MODULES, MOST), |entry| {
@@ -114,6 +126,9 @@ fn lists(folder: &Path, json: &Value) -> Result<Contents, String> {
             all
         }
     };
+    for module in &mut modules {
+        module.icon = module.icon.take().or_else(|| icon.clone());
+    }
     let styles = match json.get(STYLES) {
         None => Vec::new(),
         Some(list) => {
@@ -128,6 +143,7 @@ fn lists(folder: &Path, json: &Value) -> Result<Contents, String> {
         list: true,
         modules,
         styles,
+        icon,
     })
 }
 

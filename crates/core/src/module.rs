@@ -92,7 +92,8 @@ pub struct Info {
     pub name: &'static str,
     /// Short enough for a gauge.
     pub label: &'static str,
-    /// What an SVG image of 16 by 16 consists of, in `currentColor` only.
+    /// What an SVG image of 16 by 16 consists of, or a whole `<svg>` with its own `viewBox`. It is
+    /// drawn in one colour.
     pub icon: &'static str,
     pub unit: Unit,
     pub graph: Graph,

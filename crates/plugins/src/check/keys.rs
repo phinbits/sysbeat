@@ -6,6 +6,7 @@ use rune_json::Value;
 
 use super::Report;
 use crate::contents::{self, MODULES, OF_A_MODULE, PROFILES, STYLES};
+use crate::icon;
 use crate::styles;
 use crate::text::shown;
 
@@ -37,13 +38,13 @@ pub(super) fn warn(folder: &Path, report: &mut Report) {
         report.warn("profiles in a plugin aren't supported yet, so they are ignored");
     }
     if !contents::is_list(&json) {
-        return module(&json, ("", &["name", PROFILES]), report);
+        return module(&json, ("", &["name", PROFILES, icon::KEY]), report);
     }
     // One of a module is a problem said elsewhere.
-    let known = ["name", MODULES, STYLES, PROFILES];
+    let known = ["name", MODULES, STYLES, PROFILES, icon::KEY];
     unknown(&json, &[&known[..], &OF_A_MODULE].concat(), ("", report));
     for entry in entries(&json, MODULES) {
-        module(entry, (" in modules", &["id", "name"]), report);
+        module(entry, (" in modules", &["id", "name", icon::KEY]), report);
     }
     for entry in entries(&json, STYLES) {
         unknown(entry, &STYLE, (" in styles", report));

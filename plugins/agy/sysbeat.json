@@ -4,6 +4,7 @@
   "command": ["sysbeat", "usage", "agy"],
   "interval": 300,
   "percent": true,
+  "icon": "icon.svg",
   "bars": [
     { "id": "gemini-5h", "name": "Gemini 5h" },
     { "id": "gemini-week", "name": "Gemini week", "label": "GWK", "text": false },

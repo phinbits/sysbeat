@@ -9,8 +9,9 @@ fn parse(folder: &str, json: &str) -> Result<Vec<Manifest>, String> {
 
 #[test]
 fn what_it_lacks_is_the_bundled_one_s() {
-    let bundled = crate::bundled::json("claude").unwrap();
-    let bundled = parse("claude", bundled).unwrap().remove(0).describe();
+    let mut bundled = crate::bundled::all_manifests();
+    let bundled = bundled.find(|m| m.bundled == Some("claude")).unwrap();
+    let bundled = bundled.describe();
     let own = parse("claude", r#"{"based_on": "claude"}"#)
         .unwrap()
         .remove(0);

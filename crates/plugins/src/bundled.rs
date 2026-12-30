@@ -4,12 +4,15 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::icon::{self, Icon};
 use crate::manifest::Manifest;
 use crate::{FILE, Found, contents, module, tools, usage};
 
 struct Bundled {
     name: &'static str,
     json: &'static str,
+    /// What its `icon.svg` has, as there is no folder to read it from.
+    icon: &'static str,
     /// Whether this machine has what it measures.
     here: fn() -> bool,
 }
@@ -19,6 +22,7 @@ macro_rules! bundled {
         Bundled {
             name: $name,
             json: include_str!(concat!("../../../plugins/", $name, "/sysbeat.json")),
+            icon: include_str!(concat!("../../../plugins/", $name, "/icon.svg")),
             here: $here,
         }
     };
@@ -48,7 +52,8 @@ pub fn bundled(folder: &Path) -> Found {
 
 impl Bundled {
     fn manifests(&self) -> Result<Vec<Manifest>, String> {
-        let mut manifests = Manifest::parse(Path::new(self.name), self.json)?;
+        let json = contents::object(self.json)?;
+        let mut manifests = Manifest::whole(Path::new(self.name), &json, Some(self.icon()?))?;
         for manifest in &mut manifests {
             // It has no folder of its own.
             manifest.folder = std::env::temp_dir();
@@ -56,6 +61,27 @@ impl Bundled {
         }
         Ok(manifests)
     }
+
+    fn icon(&self) -> Result<Icon, String> {
+        let drawing = icon::drawing(self.icon).map_err(|why| format!("its icon {why}"))?;
+        Ok(Icon {
+            from: format!("the one of {}", self.name),
+            drawing,
+        })
+    }
+}
+
+/// The modules of all of them, on this machine or not.
+pub fn all_manifests() -> impl Iterator<Item = Manifest> {
+    ALL.iter()
+        .filter_map(|plugin| plugin.manifests().ok())
+        .flatten()
+}
+
+/// The icon of the one of that name, which those based on it get.
+pub fn icon(name: &str) -> Result<Option<Icon>, String> {
+    let plugin = ALL.iter().find(|p| p.name == name);
+    plugin.map(Bundled::icon).transpose()
 }
 
 /// The names of all of them, on this machine or not.

@@ -62,9 +62,16 @@ impl State {
 
 /// Whether `folder` and every folder on the way to `path` are folders and no links.
 pub fn is_inside(folder: &Path, path: &str) -> bool {
-    let on_the_way = folders(path).map(|inner| folder.join(inner));
-    let mut all = [folder.to_owned()].into_iter().chain(on_the_way);
-    all.all(|folder| folder.symlink_metadata().is_ok_and(|about| about.is_dir()))
+    is_folder(folder) && no_link_to(folder, path)
+}
+
+/// The same, but `folder` itself may be a link.
+pub fn no_link_to(folder: &Path, path: &str) -> bool {
+    folders(path).all(|inner| is_folder(&folder.join(inner)))
+}
+
+fn is_folder(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|about| about.is_dir())
 }
 
 impl Files {

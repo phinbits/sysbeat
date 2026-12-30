@@ -35,6 +35,7 @@ impl Shared {
             name: self.name.to_owned(),
             list: true,
             styles: styles.filter_map(|s| SharedStyle::read(s).ok()).collect(),
+            icon: None,
             added,
             changed: false,
         }

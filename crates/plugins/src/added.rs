@@ -21,6 +21,9 @@ use crate::text::shown;
 use files::{Files, State};
 use paths::encoded;
 
+pub(crate) use files::no_link_to;
+pub(crate) use paths::is_safe;
+
 pub use curl::Curl;
 pub use github::Fetch;
 pub use link::Link;

@@ -15,6 +15,7 @@ use sysbeat_core::Picked;
 
 use crate::added::Records;
 use crate::contents::{self, Contents};
+use crate::icon::Icon;
 use crate::manifest::Manifest;
 use crate::styles::SharedStyle;
 use crate::text::shown;
@@ -131,6 +132,7 @@ fn check_contents(contents: Contents, patience: Duration, report: &mut Report) {
         let modules = count(contents.modules.len(), "module");
         let styles = count(contents.styles.len(), "style");
         report.say(&format!("\n{}: {modules}, {styles}", contents.name));
+        say_icon(contents.icon.as_ref(), report);
     }
     contents.styles.iter().for_each(|s| say_style(s, report));
     if contents.modules.is_empty() {
@@ -143,6 +145,12 @@ fn check_contents(contents: Contents, patience: Duration, report: &mut Report) {
         "\nThe commands had the environment variables that this check had. An app started from the \
          Finder or at login may lack some of them.",
     );
+}
+
+fn say_icon(icon: Option<&Icon>, report: &mut Report) {
+    if let Some(icon) = icon {
+        report.say(&format!("  icon: {}", icon.from));
+    }
 }
 
 /// What picking it sets.
@@ -181,6 +189,7 @@ fn check_module(manifest: Manifest, patience: Duration, report: &mut Report) {
     let module = module(manifest.clone());
     report.say(&format!("\n{}", module.name));
     report.say(&format!("  key: {}", module.key));
+    say_icon(manifest.icon.as_ref(), report);
     report.say(&format!(
         "  command: {}",
         module.command.unwrap_or_default()

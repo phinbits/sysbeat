@@ -1,4 +1,4 @@
-//! The few icons the popup has: one per module, and the way to the settings.
+//! The few icons the popup has: those of modules and plugins, and the way to the settings.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -26,20 +26,47 @@ pub fn gear(paint: Paint) -> El {
 }
 
 pub fn of(module: Module, paint: Paint) -> El {
-    icon(drawing(module), SIZE)
+    drawn(module.icon, paint)
+}
+
+/// The icon that `body`, as in [`sysbeat_core::Info::icon`], draws.
+pub fn drawn(body: &str, paint: Paint) -> El {
+    icon(drawing(body), SIZE)
         .color(paint.theme.text_secondary)
         .a11y_hidden()
 }
 
-/// Rune wants icons that live forever. Modules do, so each gets one, once.
-fn drawing(module: Module) -> &'static Icon {
+/// Rune wants icons that live forever, so each drawing gets one, once. Not each module: a plugin's
+/// icon can change while the app runs.
+fn drawing(body: &str) -> &'static Icon {
     static DRAWN: LazyLock<Mutex<HashMap<&str, &Icon>>> = LazyLock::new(Mutex::default);
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
-    drawn.entry(module.key).or_insert_with(|| {
-        Box::leak(Box::new(Icon {
-            name: module.key,
-            view: VIEW,
-            body: module.icon,
-        }))
-    })
+    if let Some(known) = drawn.get(body) {
+        return known;
+    }
+    let body: &'static str = String::leak(body.to_owned());
+    let icon: &'static Icon = Box::leak(Box::new(Icon {
+        name: "module",
+        view: VIEW,
+        body,
+    }));
+    drawn.insert(body, icon);
+    icon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawing_is_kept_by_what_it_draws() {
+        let (old, new) = (
+            drawing("<path d=\"M1 1h2\"/>"),
+            drawing("<path d=\"M1 1h3\"/>"),
+        );
+        assert!(!std::ptr::eq(old, new));
+        assert_eq!(new.body, "<path d=\"M1 1h3\"/>");
+        let same = String::from(old.body);
+        assert!(std::ptr::eq(old, drawing(&same)));
+    }
 }

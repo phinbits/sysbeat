@@ -8,8 +8,8 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
 - `crates/core`: what a module is, the built-in ones, and drawing gauges to an image. No UI
   framework, no window code.
 - `crates/plugins`: modules that a command measures: the user's own, and the bundled ones. No UI
-  framework either, only Rune's JSON parser.
-- `plugins/`: the `sysbeat.json` of each bundled plugin, embedded into the app.
+  framework either, and from Rune only its JSON parser and SVG filter.
+- `plugins/`: the `sysbeat.json` and `icon.svg` of each bundled plugin, embedded into the app.
 - `skills/sysbeat-plugin/`: the agent skill for writing plugins. Its `references/format.md` is the
   one description of the plugin format.
 - `crates/taskbar`: the strip on the Windows taskbar, on plain Win32, and on macOS the check whether
@@ -144,6 +144,8 @@ where the app keeps plugins. README.md only introduces plugins and links there.
 - `uses` (`uses.rs`, `worker/hand.rs`) hands a command other modules' latest readings, kept in memory only.
   It never turns a module on (`Need::all`), and a plugin that has it can't be used, so there are no loops.
 - Each of `instances` is a module with its own key, `plugin.<folder>.<id>`, and its own command.
+- An icon (`icon.rs`) is a stranger's SVG: only what Rune's filter makes of it may reach Rune. `based_on`
+  copies no file, so bundled icons are embedded in `bundled.rs`. The app keeps drawings by what they draw.
 - `based_on` (`based_on.rs`) completes a `sysbeat.json` with a bundled plugin's top-level keys. The result
   is an outside plugin like any other. Only bundled ones can be named, so there are no chains.
 - `sysbeat check <folder>` (`check.rs`) is for whoever writes a plugin. `main` enters it before anything
