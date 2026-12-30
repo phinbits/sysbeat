@@ -241,8 +241,9 @@ No new run starts while nothing needs the module, and one that is due then start
 does. For `sysbeat usage` commands the interval holds across folders, so for a changed copy too.
 
 **A plugin runs with all your rights**, so only turn on those you trust. It stays off until you do, and its page
-shows the command first. If the command in `plugin.json` changes later, the plugin is off again. Sysbeat
-can't notice changes inside the script that the command runs.
+shows the command first. The built-in ones show none, as they run Sysbeat itself. If the command in
+`plugin.json` changes later, the plugin is off again. Sysbeat can't notice changes inside the script that
+the command runs.
 
 When a command ends, everything it started is stopped too. A command that still runs 30 seconds after
 nothing needs its module is stopped in the same way.

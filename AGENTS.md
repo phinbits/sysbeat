@@ -102,7 +102,8 @@ README.md has the format, which is public: its keys must keep their meaning.
   it for an app and refuses every write.
 - Outside modules are off until the user turns them on, on the page that shows the whole command, directly
   below the switch: that page can be longer than the screen. Never run one before that: it has all the
-  user's rights.
+  user's rights. Bundled ones show no command (`shown_command`), as theirs is the app itself, so the list
+  turns them on at once. A copy in the user's folder is an outside one.
 - What is saved as "enabled" is the command itself, so a changed one is off again. How `manifest.rs`
   spells it (`display`) must therefore not change either.
 - A run starts only while its module is needed. One that is going then has until the meter is dropped,

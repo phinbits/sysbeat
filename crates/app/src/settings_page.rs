@@ -7,6 +7,7 @@ use rune::{El, col, row, text};
 use sysbeat_core::Module;
 
 use crate::controls::{Choices, ROW, Switch, button, choice_row, link_row, switch, switch_row};
+use crate::options_page::shown_command;
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
 use crate::settings::{Choice, INTERVALS, Place};
@@ -190,7 +191,7 @@ pub fn enabled_switch(choice: Choice, paint: Paint) -> El {
         enabled: true,
     };
     switch(enabled, paint, move |popup| {
-        if module.command.is_some() && !choice.enabled {
+        if shown_command(module).is_some() && !choice.enabled {
             // Its page has the same switch, beside what turning it on lets run.
             return popup.go(Page::Options(module, popup.who()));
         }

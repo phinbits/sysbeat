@@ -32,10 +32,10 @@ pub fn height(module: Module) -> f32 {
     let optional = [
         module.toggles.iter().any(|t| t.place == Place::Panel),
         module.every.is_some(),
-        module.command.is_some(),
+        shown_command(module).is_some(),
         module.customize.is_some(),
     ];
-    let command = module.command.map_or(0, |command| lines(command).count());
+    let command = shown_command(module).map_or(0, |command| lines(command).count());
     // Enabled, overview, panel and read.
     let rows = 4 + optional.into_iter().filter(|on| *on).count();
     let gauges = if module.bars.is_empty() {
@@ -60,6 +60,12 @@ fn has_label(module: Module) -> bool {
     module.parts.contains(&Part::Label)
 }
 
+/// The command that turning a plugin on allows. A bundled one runs the app itself, which needs no
+/// decision.
+pub fn shown_command(module: Module) -> Option<&'static str> {
+    module.command.filter(|_| module.customize.is_none())
+}
+
 /// The command in lines that fit. It has only ASCII characters, each as wide as any other.
 fn lines(command: &str) -> impl Iterator<Item = &str> {
     const LENGTH: usize = 38;
@@ -79,7 +85,7 @@ pub fn view(popup: &Popup, module: Module, paint: Paint) -> El {
         .w_full()
         .child(common(ENABLED))
         // Beside the switch, as the rest may go past the screen's edge.
-        .children(module.command.map(|command| command_row(command, paint)))
+        .children(shown_command(module).map(|command| command_row(command, paint)))
         .children(gauge_rows(popup, &choice, paint))
         .children(own_rows::option_rows(&choice, paint))
         .children(own_rows::check_row(&choice, paint))

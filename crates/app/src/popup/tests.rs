@@ -437,11 +437,29 @@ fn a_plugin_s_options_change() {
 
 #[test]
 fn a_plugin_s_command_stands_directly_below_its_switch() {
-    for scene in ["options-most", "options-plugin", "options-usage"] {
+    for scene in ["options-most", "options-plugin"] {
         let runtime = runtime(scene);
         let [switch, command] = ["Enabled", "command"].map(|key| runtime.presented(key).unwrap().0);
         assert_eq!(command[1], switch[1] + switch[3], "{scene}");
     }
+}
+
+#[test]
+fn a_bundled_plugin_shows_no_command() {
+    let runtime = runtime("options-usage");
+    assert!(runtime.presented("Enabled").is_some());
+    assert!(runtime.presented("command").is_none());
+}
+
+#[test]
+fn a_bundled_plugin_is_turned_on_in_the_list() {
+    let mut runtime = runtime("plugins");
+    let enabled = |runtime: &Runtime<Popup>| runtime.state.settings.modules.last().unwrap().enabled;
+    press(&mut runtime, "enable-plugin.claude");
+    assert!(!enabled(&runtime));
+    press(&mut runtime, "enable-plugin.claude");
+    assert!(enabled(&runtime));
+    assert_eq!(runtime.state.page, Page::Plugins(None));
 }
 
 #[test]
