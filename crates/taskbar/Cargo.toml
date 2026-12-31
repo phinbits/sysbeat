@@ -3,6 +3,7 @@ name = "sysbeat-taskbar"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNotificationCenter", "CFNumber", "CFString", "CFCGTypes"] }

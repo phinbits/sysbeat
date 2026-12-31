@@ -3,6 +3,7 @@ name = "sysbeat-plugins"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 sysbeat-core.workspace = true

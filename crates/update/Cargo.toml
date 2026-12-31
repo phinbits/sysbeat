@@ -3,6 +3,7 @@ name = "sysbeat-update"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 # For `curl` and renaming, which downloading plugins does too.

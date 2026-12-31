@@ -31,6 +31,10 @@ esac
 version=${APP_VERSION:-$(cargo pkgid -p sysbeat | sed 's/.*[#@]//')}
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp crates/app/icon/sysbeat.icns "$app/Contents/Resources/"
+# The notices of others' code and fonts, which go wherever the program does.
+if [ "$kind" = universal ]; then
+    python3 -I release/notices.py "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+fi
 # As a new file: macOS ends a running copy whose program changes under it.
 cp "$program" "$app/Contents/MacOS/sysbeat.new"
 mv -f "$app/Contents/MacOS/sysbeat.new" "$app/Contents/MacOS/sysbeat"

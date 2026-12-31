@@ -47,4 +47,6 @@ unpack
 "$here/sign.sh" "$work/dmg/$name.app" "$version" "$work"
 make_dmg
 for file in $windows; do cp "$built/$file" "$out/$file"; done
+# Also beside the other files, for whoever downloads only a program for Windows.
+cp "$work/dmg/$name.app/Contents/Resources/THIRD-PARTY-NOTICES.txt" "$out/"
 "$here/update-list.sh" "$version" "$out"
