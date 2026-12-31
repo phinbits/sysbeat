@@ -71,7 +71,8 @@ jobs:
           persist-credentials: false
       # No cache: a release is built from nothing but what is pinned.
       - run: |
-          rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          # Also the one for Windows, as the notices name what is in its standard library.
+          rustup toolchain install "$RUST" --profile minimal --target "$(source release/app.conf; echo "${targets// /,}")"
           rustup default "$RUST"
       - run: sh scripts/bundle-macos.sh universal
         env:

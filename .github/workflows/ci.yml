@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST" --profile minimal --component rustfmt
       - run: cargo "+$RUST" fmt --all --check
-      # Here for want of a job of its own: what a release decides, tried on every push.
+      # Here for want of a job of its own: what a release decides, tried on every run.
       - run: release/test.sh
 
   check:
@@ -65,6 +65,12 @@ jobs:
         if: ${{ !inputs.version }}
         with:
           cache-on-failure: true
+      # On one system, as it looks at the libraries for both.
+      - name: Check the licences of all libraries
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add $(source release/app.conf; echo "$targets")
+          python3 -I release/notices.py "$RUNNER_TEMP/notices.txt"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
 

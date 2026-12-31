@@ -1,6 +1,6 @@
 #!/bin/bash
-# Tries what publish.sh and next-version.sh decide, with a gh that only answers and throwaway
-# repositories. Changes nothing outside its temporary folder.
+# Tries what publish.sh, next-version.sh and notices.py decide, with a gh that only answers, throwaway
+# repositories and made-up crates. Changes nothing outside its temporary folder.
 #
 #   release/test.sh
 # shellcheck disable=SC2016,SC2329  # checks are called and quoted by name
@@ -102,6 +102,96 @@ commit "feat(menu): three"
 git update-ref refs/tags/v1.3.0-rc1 "$head"
 check "a feature is a minor" gives auto v1.3.0
 check "the notes name it" grep -qx -- "- three" "$work/notes.md"
+
+# notices.py, with licences cut down to the words it knows them by.
+cat >"$work/notices.py" <<'END'
+import importlib.util, pathlib, sys
+
+script, work = sys.argv[1], pathlib.Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("notices", script)
+notices = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(notices)
+
+GRANT = "Permission is hereby granted, free of charge, to deal in the"
+MIT = f"{GRANT} Software without\nrestriction"
+UNICODE = f"Unicode License V3. {GRANT} Data Files or Software without restriction"
+APACHE = "Apache License, Version 2.0. Terms and Conditions for use, reproduction,\nand distribution"
+BSD2 = "Redistribution and use in source and binary forms"
+BSD3 = f"{BSD2}. Neither name may be used to endorse or promote products derived from this"
+ZERO = "Permission to use this software for any purpose with or without fee is hereby granted."
+POINTER = "Copyright Somebody. Under the Apache License, Version 2.0 or the MIT license."
+BOTH = "MIT OR Apache-2.0"
+
+count = 0
+
+
+def shipped(expression, files):
+    global count
+    count += 1
+    folder = work / f"crate-{count}"
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name).write_text(text)
+    crate = {"manifest_path": str(folder / "Cargo.toml"), "source": "registry+made-up"}
+    return refused(lambda: sorted(
+        name for name, _ in notices.pick("made-up", expression, notices.licence_files(crate), "")
+    ))
+
+
+def refused(call):
+    try:
+        return call()
+    except SystemExit as error:
+        return str(error)
+
+
+def check(what, result, expected):
+    fits = expected in result if isinstance(expected, str) else result == expected
+    if not fits:
+        print(f"FAILED: {what}: {result}")
+        failed.append(what)
+
+
+failed = []
+choice = {"LICENSE-MIT": MIT, "LICENSE-APACHE": APACHE}
+check("of a choice only MIT ships", shipped(BOTH, choice), ["LICENSE-MIT"])
+check("of AND both ship", shipped("MIT AND Apache-2.0", choice), ["LICENSE-APACHE", "LICENSE-MIT"])
+check("a licence beside the declared one ships", shipped("MIT", {"LICENSE": MIT, "LICENSE-UNICODE": UNICODE}),
+      ["LICENSE", "LICENSE-UNICODE"])
+check("the Unicode licence isn't taken for MIT", shipped("MIT", {"LICENSE": UNICODE}), "no licence text")
+check("a longer BSD licence isn't an extra one", shipped("BSD-3-Clause OR Apache-2.0", {
+    "LICENSE": BSD3, "LICENSE-APACHE": APACHE}), ["LICENSE-APACHE"])
+check("a missing Apache text is added", shipped("Apache-2.0", {"NOTICE": POINTER}), ["Apache-2.0.txt", "NOTICE"])
+check("a missing MIT text is refused", shipped("MIT", {}), "no licence text")
+check("a notice ships", shipped(BOTH, {**choice, "NOTICE": "Made by somebody"}), ["LICENSE-MIT", "NOTICE"])
+check("a file that points to the licences ships", shipped(BOTH, {**choice, "COPYING": POINTER}),
+      ["COPYING", "LICENSE-MIT"])
+check("a licence that isn't allowed does no harm in a choice", shipped("0BSD OR MIT", {
+    "LICENSE-0BSD": ZERO, "LICENSE-MIT": MIT}), ["LICENSE-MIT"])
+check("beside the declared one it is refused", shipped("MIT", {"LICENSE": MIT, "LICENSE-0BSD": ZERO}),
+      "isn't allowed in LICENSE-0BSD: 0BSD")
+check("a declared licence that isn't allowed is refused", shipped("GPL-3.0-only", {"LICENSE": MIT}),
+      "isn't allowed: GPL-3.0-only")
+check("an unknown licence is refused", shipped("MIT", {"LICENSE": MIT, "COPYING": "GNU General Public License"}),
+      "unknown licence in COPYING")
+check("a long unknown one that names MIT too", shipped("MIT", {"LICENSE": MIT, "COPYING": "Not MIT. " * 99}),
+      "unknown licence in COPYING")
+
+library = work / "lib/rustlib/here/lib"
+library.mkdir(parents=True)
+for name in ("libstd-1.rlib", "libmemchr-1.rlib"):
+    (library / name).touch()
+check("the crates in a standard library", notices.std_crates(work, ["here"]), ["memchr"])
+check("a target that isn't installed is refused", refused(lambda: notices.std_crates(work, ["here", "there"])),
+      "rustup target add there")
+sys.exit(bool(failed))
+END
+check "notices.py picks the right texts" python3 -IB "$work/notices.py" "$here/notices.py" "$work"
+echo "$name contains software and fonts by others. Their notices and licences follow." >"$work/ready.txt"
+check "it takes in notices made before" env NOTICES="$work/ready.txt" python3 -I "$here/notices.py" "$work/copy.txt" >"$work/log"
+check "as they are" cmp -s "$work/ready.txt" "$work/copy.txt"
+check "but not those of something else" eval \
+  '! NOTICES="$work/notes.md" python3 -I "$here/notices.py" "$work/copy.txt" 2>/dev/null'
 
 [[ $failed -eq 0 ]] && echo "release: all good"
 exit "$failed"

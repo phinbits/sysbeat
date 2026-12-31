@@ -3,10 +3,12 @@
 
     python3 -I release/notices.py <output file>
 
-release/app.conf says what is built: `crates` as manifest:package pairs, and `targets`.
+release/app.conf says what is built: `crates` as manifest:package pairs, and `targets`. With NOTICES
+set to a file that this script wrote before, it only copies that one.
 """
 import html
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -14,21 +16,24 @@ import subprocess
 import sys
 
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unlicense", "Unicode-3.0", "OFL-1.1"}
+# Words that only the text of a licence has, and no note that names it. Also of some not allowed, so
+# that their files are known where a crate offers another one.
 MARKS = {
-    "MIT": "permission is hereby granted, free of charge",
-    "Apache-2.0": "apache license version 2.0",
-    # The same start, so a text counts as either.
+    "MIT": "to deal in the software without restriction",
+    "Apache-2.0": "terms and conditions for use, reproduction, and distribution",
     "BSD-2-Clause": "redistribution and use in source and binary forms",
-    "BSD-3-Clause": "redistribution and use in source and binary forms",
+    "BSD-3-Clause": "endorse or promote products derived",
+    "0BSD": "with or without fee is hereby granted.",
     "Zlib": "provided 'as-is'",
     "Unlicense": "free and unencumbered software",
     "Unicode-3.0": "unicode license",
     "OFL-1.1": "sil open font license",
 }
 NAMES = re.compile(r"(?i)(licen[cs]e|copying|unlicense|notice|copyright|ofl)|.*-licen[cs]e")
-# Parts of the standard library's build that no program contains, or that are the Rust project's own.
+NOTICE = re.compile(r"(?i)notice|copyright")
 # In the standard library, but left out of Rust's own notices.
 UNLISTED = {"addr2line": "Apache-2.0 OR MIT"}
+# Parts of the standard library's build that no program contains, or that are the Rust project's own.
 OWN = re.compile(
     r"(std|core|alloc|sysroot|test|getopts|proc_macro|unwind|std_detect|compiler_builtins|"
     r"profiler_builtins|rustc_literal_escaper|panic_\w+|rustc_std_workspace_\w+)$"
@@ -117,10 +122,16 @@ def choices(expression):
 
 def licences_in(text):
     plain = " ".join(text.lower().replace(",", ", ").split())
-    plain = plain.replace("license, version", "license version")
     found = {name for name, mark in MARKS.items() if mark in plain}
-    # The Unicode licence starts like the MIT one.
-    return found - {"MIT"} if "Unicode-3.0" in found else found
+    # The longer one has all of the shorter one.
+    return found - {"BSD-2-Clause"} if "BSD-3-Clause" in found else found
+
+
+def points_to(text, licences):
+    """Whether a text without a licence in it only says which of these apply. A guess: it is shorter
+    than any licence and names one."""
+    names = "|".join(re.escape(l.split("-")[0]) for l in licences)
+    return len(text) < 400 and bool(re.search(rf"(?i)\b({names})\b", text))
 
 
 def licence_files(crate):
@@ -140,34 +151,37 @@ def licence_files(crate):
 
 
 def pick(name, expression, files, standard_apache):
-    """The texts to reproduce for one crate. MIT where there is a choice."""
-    allowed = [c for c in choices(expression) if c <= ALLOWED]
+    """The texts to reproduce for one crate: all its files but the licences it offers beside the one
+    taken, which is MIT where there is a choice."""
+    options = choices(expression)
+    allowed = [c for c in options if c <= ALLOWED]
     if not allowed:
         fail(f"{name} has a licence that isn't allowed: {expression}")
+    offered = frozenset().union(*options)
+    for file, text, inside in files:
+        if inside - offered - ALLOWED:
+            fail(f"{name} has a licence that isn't allowed in {file}: {', '.join(sorted(inside - offered - ALLOWED))}")
+        if not inside and not NOTICE.match(file) and not points_to(text, offered):
+            fail(f"{name} has an unknown licence in {file}: read it, then add it to MARKS")
+    found = {l for _, _, inside in files for l in inside}
     for licences in sorted(allowed, key=lambda c: ("MIT" not in c, len(c), sorted(c))):
-        texts = [(f, t) for f, t, found in files if found & licences]
-        found = {l for _, _, inside in files for l in inside}
-        # The only one whose text names nobody, so that one copy serves every crate.
-        if "Apache-2.0" in licences - found:
-            texts.append(("Apache-2.0.txt", standard_apache))
-            found = found | {"Apache-2.0"}
-        if licences <= found:
-            texts += [(f, t) for f, t, inside in files if not inside and re.match("(?i)notice|copyright", f)]
+        # Apache's is the only text that names nobody, so that one copy serves every crate.
+        if licences - found <= {"Apache-2.0"}:
+            unused = offered - licences
+            texts = [(f, t) for f, t, inside in files if not inside or NOTICE.match(f) or inside - unused]
+            if "Apache-2.0" not in found and "Apache-2.0" in licences:
+                texts.append(("Apache-2.0.txt", standard_apache))
             return texts
     fail(f"{name} has no licence text for {expression}")
 
 
 def std_crates(sysroot, targets):
-    names = set()
-    for folder in (sysroot / "lib/rustlib").iterdir():
-        if folder.name in targets:
-            for path in folder.glob("lib/lib*.rlib"):
-                name = path.name[3:].rsplit("-", 1)[0]
-                if not OWN.match(name):
-                    names.add(name)
-    if not names:
-        fail("the standard library of none of the targets is installed")
-    return sorted(names)
+    libraries = {t: list((sysroot / "lib/rustlib" / t).glob("lib/lib*.rlib")) for t in targets}
+    missing = " ".join(t for t, paths in libraries.items() if not paths)
+    if missing:
+        fail(f"a standard library isn't installed: rustup target add {missing}")
+    names = {path.name[3:].rsplit("-", 1)[0] for paths in libraries.values() for path in paths}
+    return sorted(name for name in names if not OWN.match(name))
 
 
 def std_notices(targets):
@@ -252,6 +266,15 @@ def main():
     if len(sys.argv) != 2:
         fail("usage: python3 -I release/notices.py <output file>")
     repo = pathlib.Path(__file__).resolve().parent.parent
+    out = pathlib.Path(sys.argv[1])
+    head = f"{settings(repo)['name']} contains software and fonts by others. Their notices and licences follow."
+    if ready := os.environ.get("NOTICES"):
+        text = pathlib.Path(ready).read_text()
+        if not text.startswith(head):
+            fail(f"{ready} doesn't have the notices of this app")
+        out.write_text(text)
+        print(f"{out.name}: copied from {ready}")
+        return
     groups = {}
     for label, file, text in collect(repo):
         text = "\n".join(line.rstrip() for line in text.strip().splitlines())
@@ -259,10 +282,8 @@ def main():
             fail(f"{label}: {file} is empty")
         users = groups.setdefault(" ".join(text.split()), (text, {}))[1]
         users[label] = None
-    name = settings(repo)["name"]
-    parts = [f"{name} contains software and fonts by others. Their notices and licences follow."]
+    parts = [head]
     parts += [f"{'=' * 78}\n{', '.join(users)}\n\n{text}" for text, users in groups.values()]
-    out = pathlib.Path(sys.argv[1])
     out.write_text("\n\n".join(parts) + "\n")
     print(f"{out.name}: {len(groups)} texts, {out.stat().st_size} bytes")
 
