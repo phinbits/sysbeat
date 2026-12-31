@@ -114,7 +114,7 @@ impl Home {
     /// Starts it with what the settings file has, on the Plugins page.
     fn open(&self) -> Runtime<Popup> {
         let load = || {
-            let prefs = Prefs::at(self.root.join("dev.sysbeat.app/prefs.json"));
+            let prefs = Prefs::at(self.root.join("com.phinbits.sysbeat/prefs.json"));
             let found = catalog::find(&prefs);
             (Profiles::load(prefs, &found.modules), found.plugins)
         };
@@ -375,7 +375,7 @@ fn removing_takes_two_presses_and_forgets_all_of_it() {
     assert!(!home.file("alice-all").exists());
     assert_eq!(runtime.state.page, Page::Plugins(None));
     assert!(module(&runtime, CREDIT).is_none());
-    let prefs = std::fs::read_to_string(home.root.join("dev.sysbeat.app/prefs.json")).unwrap();
+    let prefs = std::fs::read_to_string(home.root.join("com.phinbits.sysbeat/prefs.json")).unwrap();
     assert!(
         !prefs.contains("usage.sh") && !prefs.contains("alice/all"),
         "{prefs}"

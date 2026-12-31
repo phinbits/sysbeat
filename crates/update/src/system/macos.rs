@@ -13,7 +13,7 @@ use crate::Release;
 use crate::signature::fingerprint;
 
 /// As in the bundle's `Info.plist`.
-const BUNDLE_ID: &str = "dev.sysbeat.app";
+const BUNDLE_ID: &str = "com.phinbits.sysbeat";
 const BUNDLE: &str = "Sysbeat.app";
 /// Where the disk image is mounted, in the work folder.
 const IMAGE: &str = "image";

@@ -55,7 +55,7 @@ These need no plugin. Tell the user where to click, in the app's settings (the g
    there:
 
    ```sh
-   mdfind "kMDItemCFBundleIdentifier == 'dev.sysbeat.app'"
+   mdfind "kMDItemCFBundleIdentifier == 'com.phinbits.sysbeat'"
    ```
 
    On Windows it is `sysbeat.exe`, wherever the user keeps it: ask. Then make sure that it has `check`,

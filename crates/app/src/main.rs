@@ -72,7 +72,7 @@ use updates::Updates;
 use widget::Widget;
 
 /// Also names the settings folder and the launch-at-login entry, so it must not change.
-const APP_ID: &str = "dev.sysbeat.app";
+const APP_ID: &str = "com.phinbits.sysbeat";
 
 fn main() {
     if let Some(code) = helper(std::env::args_os().skip(1)) {

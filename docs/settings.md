@@ -79,8 +79,8 @@ With two steps you can type the percentage of each, below "Color". One step can'
 other. Other colors, and more or fewer steps, can't be picked in the app. A plugin can suggest them with
 `colors`, and you can set them in the settings file, while Sysbeat isn't running:
 
-- macOS: `~/Library/Application Support/dev.sysbeat.app/prefs.json`
-- Windows: `%APPDATA%\dev.sysbeat.app\prefs.json`
+- macOS: `~/Library/Application Support/com.phinbits.sysbeat/prefs.json`
+- Windows: `%APPDATA%\com.phinbits.sysbeat\prefs.json`
 
 ```json
 {
