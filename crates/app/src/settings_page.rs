@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rune::tok::{radius, space, type_};
-use rune::{El, col, row, text};
+use rune::{El, col, row, spacer, text};
 use sysbeat_core::Module;
 
 use crate::controls::{
@@ -13,7 +13,7 @@ use crate::controls::{
 use crate::popup::{BODY, Page, Paint, Popup};
 use crate::reorder::{self, Item};
 use crate::settings::{Choice, INTERVALS, Place};
-use crate::{default_style_page, icons, login, plugins_page};
+use crate::{default_style_page, icons, login, plugins_page, update_page};
 
 /// A line that explains what is below it.
 pub const HINT: f32 = 24.0;
@@ -74,7 +74,9 @@ pub fn view(popup: &Popup, paint: Paint) -> El {
         row()
             .h(ROW)
             .center_y()
-            .child(button("Quit Sysbeat", paint, Popup::quit).ml(-space::S2)),
+            .child(button("Quit Sysbeat", paint, Popup::quit).ml(-space::S2))
+            .child(spacer())
+            .children(update_page::entry(popup, paint).map(|entry| entry.mr(-space::S2))),
     )
     .children(notes([&popup.login.note, &popup.save_error], paint))
 }

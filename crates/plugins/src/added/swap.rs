@@ -110,16 +110,29 @@ fn remove_empty(place: &Path, old: &Added) {
     }
 }
 
-/// On Windows a command that was just stopped may hold its folder for a moment longer.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    when_free(|| fs::rename(from, to))
+}
+
+/// Tries again while another program is in the way. On Windows a command that was just stopped may
+/// hold its folder for a moment longer, and a virus scanner a file that was just made.
+pub fn when_free<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = if cfg!(windows) { 40 } else { 0 };
     loop {
-        match fs::rename(from, to) {
-            Err(error) if tries > 0 && error.kind() == io::ErrorKind::PermissionDenied => {
+        match act() {
+            Err(error) if tries > 0 && is_held(&error) => {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             done => return done,
         }
     }
+}
+
+/// Whether another program is in the way, on Windows.
+fn is_held(error: &io::Error) -> bool {
+    /// `ERROR_SHARING_VIOLATION`, which has no kind of its own.
+    const SHARED: i32 = 32;
+    error.kind() == io::ErrorKind::PermissionDenied
+        || cfg!(windows) && error.raw_os_error() == Some(SHARED)
 }

@@ -43,12 +43,15 @@ mod taskbar;
 mod top;
 mod tray;
 mod typed;
+mod update_page;
+mod updates;
 mod widget;
 mod worker;
 
 use std::error::Error;
 use std::ffi::OsString;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use rune::prefs::Prefs;
 use rune::{
@@ -65,6 +68,7 @@ use profiles::Profiles;
 use surfaces::Surfaces;
 use taskbar::Taskbar;
 use tray::{Actions, Indicator};
+use updates::Updates;
 use widget::Widget;
 
 /// Also names the settings folder and the launch-at-login entry, so it must not change.
@@ -89,9 +93,15 @@ fn main() {
 }
 
 /// The modes that show nothing: how a bundled plugin's command measures, and how whoever writes a
-/// plugin tries it. Returns the exit code, or `None` to start the app.
+/// plugin tries it. Returns the exit code, or `None` to start the app, which after an update first
+/// waits for the old one to end.
 fn helper(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
     let mode = args.next()?;
+    // Installed copies run this on a new version before they take it.
+    if mode == sysbeat_update::PRINT_VERSION {
+        println!("{}", sysbeat_update::VERSION);
+        return Some(0);
+    }
     if mode == usage::MODE {
         let args: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
         usage::run(&args);
@@ -100,6 +110,10 @@ fn helper(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
     if mode == check::MODE {
         let args: Vec<OsString> = args.collect();
         return Some(i32::from(!check::run(&args)));
+    }
+    if mode == sysbeat_update::UPDATED {
+        let old = args.next().and_then(|id| id.to_str()?.parse().ok());
+        old.into_iter().for_each(sysbeat_update::wait_for);
     }
     None
 }
@@ -165,14 +179,21 @@ fn popup_app(monitor: Monitor, saved: (Profiles, Vec<Plugin>)) -> App<Popup> {
     };
     let app = App::new(spec);
     let handle = app.handle();
-    app.init(move || Popup::new(monitor, saved, handle))
-        .windowless()
-        .fit_content_height()
-        // A small popup redrawn every few seconds: the GPU renderer tripled its memory on macOS.
-        .cpu_first(CpuFirst::Only)
-        .on_focus(popup::on_focus)
-        .on_reopen(popup::on_reopen)
-        .on_quit(|popup, _| popup.before_quit())
+    app.init(move || {
+        let mut popup = Popup::new(monitor, saved, handle.clone());
+        let updates = (!rune::is_headless()).then(|| Updates::built_in(handle));
+        if let Some(updates) = updates.flatten() {
+            popup.use_updates(updates);
+        }
+        popup
+    })
+    .windowless()
+    .fit_content_height()
+    // A small popup redrawn every few seconds: the GPU renderer tripled its memory on macOS.
+    .cpu_first(CpuFirst::Only)
+    .on_focus(popup::on_focus)
+    .on_reopen(popup::on_reopen)
+    .on_quit(|popup, _| popup.before_quit())
 }
 
 fn popup_window() -> WindowOptions {
@@ -211,6 +232,10 @@ fn start(
         let (monitor, taskbar) = (monitor.clone(), surfaces.taskbar.clone());
         let strip = taskbar.clone();
         move |popup, _| {
+            // This runs on the event loop, so all has started: only now may an update's old app go.
+            if sysbeat_update::certificate().is_some() {
+                std::thread::spawn(sysbeat_update::tidy);
+            }
             popup.on_reopen(move || {
                 let anchor = indicator.rect().or_else(|| strip.rect());
                 open_popup(&window, Page::Overview, anchor);
@@ -257,6 +282,7 @@ fn open_popup(popup: &AppHandle<Popup>, page: Page, anchor: Option<ScreenRect>) 
     let window = popup.clone();
     popup.update(move |state, tx| {
         state.show(page);
+        state.look_if_due(SystemTime::now());
         let size = (popup::WIDTH, state.height());
         let beside = anchor.and_then(|a| Spot::beside(a, size));
         if let Some(spot) = beside.or_else(|| Spot::in_corner(size)) {
@@ -277,6 +303,7 @@ mod tests {
         let run = |args: &[&str]| helper(args.iter().map(OsString::from));
         assert_eq!(run(&["check", "/no/such/folder"]), Some(1));
         assert_eq!(run(&["check"]), Some(1));
+        assert_eq!(run(&["version"]), Some(0));
         assert_eq!(run(&["--snap", "popup.png"]), None);
         assert_eq!(run(&[]), None);
     }

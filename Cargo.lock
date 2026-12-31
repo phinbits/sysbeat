@@ -1032,6 +1032,7 @@ dependencies = [
  "sysbeat-core",
  "sysbeat-plugins",
  "sysbeat-taskbar",
+ "sysbeat-update",
 ]
 
 [[package]]
@@ -1065,6 +1066,16 @@ dependencies = [
  "objc2-core-foundation",
  "rune-objc",
  "sysbeat-core",
+ "windows-sys",
+]
+
+[[package]]
+name = "sysbeat-update"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "sha2",
+ "sysbeat-plugins",
  "windows-sys",
 ]
 

@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/plugins", "crates/taskbar"]
+members = [
+    "crates/app",
+    "crates/core",
+    "crates/plugins",
+    "crates/taskbar",
+    "crates/update",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +17,7 @@ publish = false
 sysbeat-core = { path = "crates/core" }
 sysbeat-plugins = { path = "crates/plugins" }
 sysbeat-taskbar = { path = "crates/taskbar" }
+sysbeat-update = { path = "crates/update" }
 
 [profile.release]
 lto = "thin"

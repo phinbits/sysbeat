@@ -24,10 +24,11 @@ use paths::encoded;
 pub(crate) use files::no_link_to;
 pub(crate) use paths::is_safe;
 
-pub use curl::Curl;
+pub use curl::{Curl, download_files};
 pub use github::Fetch;
 pub use link::Link;
 pub use place::{Answer, Ready, Request, download, folder_name, remove, tidy};
+pub use swap::{rename, when_free};
 
 /// By the names of their folders.
 pub type Records = BTreeMap<String, Added>;

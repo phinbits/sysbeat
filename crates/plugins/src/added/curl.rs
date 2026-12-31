@@ -36,18 +36,27 @@ impl Fetch for Curl {
     }
 
     fn download(&self, urls: &[String], folder: &Path) -> Result<(), String> {
-        let mut config = "fail\nfail-early\n".to_owned();
-        for (number, url) in urls.iter().enumerate() {
-            config.push_str(&address(url)?);
-            config.push_str(&format!("output = \"{number}\"\n"));
-        }
-        let limits = (DOWNLOAD_TIME, LARGEST);
-        let (well, _) = run(&mut curl(folder, limits)?, &config, limits)?;
-        if !well {
-            return Err("The download from GitHub failed".into());
-        }
-        Ok(())
+        download_files(urls, folder, (DOWNLOAD_TIME, LARGEST))
     }
+}
+
+/// Downloads each address into `folder`, as a file named by its number from 0 on. All of them
+/// together have `time`, and each at most `largest` bytes.
+pub fn download_files(
+    urls: &[String],
+    folder: &Path,
+    limits: (Duration, u64),
+) -> Result<(), String> {
+    let mut config = "fail\nfail-early\n".to_owned();
+    for (number, url) in urls.iter().enumerate() {
+        config.push_str(&address(url)?);
+        config.push_str(&format!("output = \"{number}\"\n"));
+    }
+    let (well, _) = run(&mut curl(folder, limits)?, &config, limits)?;
+    if !well {
+        return Err("The download from GitHub failed".into());
+    }
+    Ok(())
 }
 
 const UNREACHABLE: &str = "Can't reach GitHub";

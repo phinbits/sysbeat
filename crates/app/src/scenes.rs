@@ -16,15 +16,17 @@ use crate::profiles::When;
 use crate::profiles_page::Ending;
 use crate::settings::Settings;
 use crate::typed::Field;
+use crate::updates::Phase;
 
 mod icons;
 mod shared;
+mod updates;
 
 use shared::{LINKED, LONG, LONGEST, OWN_LOOKS, ROUTER, add_shared};
 
 type Scene = (&'static str, fn(&mut Popup));
 
-pub const ALL: [Scene; 69] = [
+pub const ALL: [Scene; 80] = [
     ("busy", |popup| page(popup, Page::Overview)),
     ("no-battery", |popup| {
         change(popup, |settings| {
@@ -367,6 +369,42 @@ pub const ALL: [Scene; 69] = [
     ("icons-overview", icons::overview),
     ("icons-settings", icons::settings),
     ("icons-plugins", icons::plugins),
+    ("updates", |popup| updates::page(popup, Phase::Idle, false)),
+    ("updates-looking", |popup| {
+        updates::page(popup, Phase::Looking, false);
+    }),
+    ("updates-current", |popup| {
+        updates::page(popup, Phase::UpToDate, false);
+        popup.flip_update_checks();
+    }),
+    ("updates-unchecked", |popup| {
+        updates::page(popup, Phase::Unchecked, false);
+    }),
+    ("updates-newer", |popup| {
+        updates::page(popup, Phase::Idle, true)
+    }),
+    ("updates-installing", |popup| {
+        updates::page(popup, Phase::Installing, true);
+    }),
+    ("updates-not-installed", |popup| {
+        updates::page(popup, Phase::NotInstalled, true);
+    }),
+    ("updates-elsewhere", |popup| {
+        updates::page(popup, Phase::Elsewhere, true);
+    }),
+    ("updates-settings", |popup| {
+        updates::add(popup, Phase::Idle, true);
+        popup.show(Page::Settings(None));
+    }),
+    ("updates-overview", |popup| {
+        updates::add(popup, Phase::Idle, true);
+        page(popup, Page::Overview);
+    }),
+    ("updates-overview-empty", |popup| {
+        updates::add(popup, Phase::NotInstalled, true);
+        change(popup, |settings| settings.modules.clear());
+        popup.show(Page::Overview);
+    }),
 ];
 
 /// The CPU's page with these levels on.

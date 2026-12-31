@@ -27,12 +27,13 @@ pub mod usage;
 mod uses;
 
 pub use added::{
-    Added, Answer, Curl, Fetch, Link, Ready, Records, Request, Version, download, folder_name,
-    records, records_json, remove, tidy,
+    Added, Answer, Curl, Fetch, Link, Ready, Records, Request, Version, download, download_files,
+    folder_name, records, records_json, remove, rename, tidy, when_free,
 };
 pub use bundled::customize;
 pub use icon::drawing;
 pub use problem::Problem;
+pub use process::Process;
 
 use std::io::ErrorKind;
 use std::path::Path;

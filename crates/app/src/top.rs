@@ -76,6 +76,7 @@ fn name(popup: &Popup, page: Page) -> Cow<'_, str> {
         Page::Plugin(id, _) => popup.plugin(id).map_or(id, |plugin| &plugin.name),
         Page::Profiles => "Profiles",
         Page::Profile(_) => "Profile",
+        Page::Updates => "Updates",
     };
     name.into()
 }

@@ -16,9 +16,10 @@ use crate::profiles_page::Ending;
 use crate::reorder::Lifted;
 use crate::settings::{Place, Settings};
 use crate::typed::Field;
+use crate::updates::Updates;
 use crate::{
     consent_page, default_style_page, limit_page, options_page, panel, plugin_page, plugins_page,
-    profiles_page, settings_page, stats, style_page, top,
+    profiles_page, settings_page, stats, style_page, top, update_page,
 };
 
 /// Rounded corners need a transparent window, and off macOS Rune draws those on the GPU only.
@@ -57,6 +58,7 @@ pub enum Page {
     Consent(Module, Who),
     Profiles,
     Profile(u64),
+    Updates,
 }
 
 impl Page {
@@ -72,7 +74,7 @@ impl Page {
             | Self::Plugin(_, who)
             | Self::Consent(_, who) => who,
             Self::Profile(id) => Some(id),
-            Self::Overview | Self::Module(_) | Self::Profiles => None,
+            Self::Overview | Self::Module(_) | Self::Profiles | Self::Updates => None,
         }
     }
 
@@ -129,6 +131,8 @@ pub struct Popup {
     /// What came of the last one.
     pub note: Option<Note>,
     pub downloader: Downloader,
+    /// `None` in a build without updates.
+    pub updates: Option<Updates>,
     pub lifted: Option<Lifted>,
     pub handle: AppHandle<Popup>,
     page: Page,
@@ -189,6 +193,7 @@ impl Popup {
             job: None,
             note: None,
             downloader: downloader(handle.clone()),
+            updates: None,
             lifted: None,
             handle,
             page: Page::Overview,
@@ -500,8 +505,9 @@ impl Popup {
             Page::Consent(module, _) => consent_page::height(self, module),
             Page::Profiles => profiles_page::list_height(self),
             Page::Profile(id) => profiles_page::height(self, id),
+            Page::Updates => update_page::height(),
         };
-        2.0 * EDGE + top::HEIGHT + TOP_GAP + page
+        2.0 * EDGE + top::HEIGHT + TOP_GAP + page + update_page::offer_height(self)
     }
 }
 
@@ -553,6 +559,7 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         Page::Consent(module, _) => consent_page::view(popup, module, paint),
         Page::Profiles => profiles_page::list(popup, paint),
         Page::Profile(id) => profiles_page::one(popup, id, paint),
+        Page::Updates => update_page::view(popup, paint),
     };
     col()
         .key("popup")
@@ -563,7 +570,13 @@ pub fn view(popup: &Popup, cx: &mut Cx<Popup>) -> El {
         .fill(theme.card)
         .border(1.0, theme.card_border)
         .child(top::view(popup, paint))
-        .child(col().key("page").w_full().child(page))
+        .child(
+            col()
+                .key("page")
+                .w_full()
+                .child(page)
+                .children(update_page::offer_row(popup, paint)),
+        )
 }
 
 mod found;

@@ -1,0 +1,20 @@
+[package]
+name = "sysbeat-update"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# For `curl` and renaming, which downloading plugins does too.
+sysbeat-plugins.workspace = true
+sha2 = { version = "0.11", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Threading",
+] }
