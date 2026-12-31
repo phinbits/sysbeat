@@ -1,0 +1,11 @@
+name: Idea
+description: Something you would like it to do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: The task you have in mind, and how you get it done today.
+    validations:
+      required: true

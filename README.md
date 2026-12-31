@@ -58,4 +58,8 @@ cargo build --release -p sysbeat
 
 ## Contributing
 
-[AGENTS.md](AGENTS.md) explains the code, the rules it follows and the checks to run.
+[Development](docs/development.md) explains the code, the rules it follows and the checks to run. Please report security problems privately, as [SECURITY.md](SECURITY.md) says.
+
+## License
+
+[MIT](LICENSE). Made by Nguyen Tran (Dan), [@dandehoon](https://github.com/dandehoon).

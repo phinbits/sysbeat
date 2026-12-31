@@ -2,7 +2,7 @@ name: Release
 
 # Started by hand on main: runs every test, builds, and releases the next version with notes from the
 # commits. The tag of the release is the only place that holds the version. See "Release builds" in
-# AGENTS.md.
+# docs/development.md.
 #
 # One release runs at a time, and one that waits for approval holds back every later one without a
 # word: reject or cancel the waiting run first.
