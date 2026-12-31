@@ -4,6 +4,8 @@
 
 <p align="center">A light system monitor for macOS and Windows that shows only what you ask for.</p>
 
+<p align="center"><img src="docs/images/popup.png" width="840" alt="Three Sysbeat panels: the overview, CPU and GPU details, and the settings of a gauge's style"></p>
+
 ## Why Sysbeat
 
 - **Light:** it reads only what you turned on and have a use for, and rests while the screen is locked.
