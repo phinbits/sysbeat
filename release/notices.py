@@ -13,10 +13,12 @@ import shlex
 import subprocess
 import sys
 
-ALLOWED = {"MIT", "Apache-2.0", "BSD-3-Clause", "Zlib", "Unlicense", "Unicode-3.0", "OFL-1.1"}
+ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unlicense", "Unicode-3.0", "OFL-1.1"}
 MARKS = {
     "MIT": "permission is hereby granted, free of charge",
     "Apache-2.0": "apache license version 2.0",
+    # The same start, so a text counts as either.
+    "BSD-2-Clause": "redistribution and use in source and binary forms",
     "BSD-3-Clause": "redistribution and use in source and binary forms",
     "Zlib": "provided 'as-is'",
     "Unlicense": "free and unencumbered software",
