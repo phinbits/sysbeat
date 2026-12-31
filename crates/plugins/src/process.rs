@@ -38,7 +38,7 @@ impl Process {
         started
     }
 
-    /// Does nothing once it was collected.
+    /// Waits until nothing of it runs any more. Does nothing once it was collected.
     pub fn stop(&mut self) {
         if let Some(group) = self.group().filter(|_| self.ended.is_none()) {
             signals::kill(group);
@@ -158,8 +158,8 @@ mod signals {
             return;
         }
         let handler = end as extern "C" fn(libc::c_int);
-        // SAFETY: the handler only uses an atomic, `kill`, `pause` and `_exit`, which are safe in a
-        // signal handler. A command starts with the default for a caught signal.
+        // SAFETY: the handler only uses an atomic, `kill`, `poll`, `pause` and `_exit`, which are
+        // safe in a signal handler. A command starts with the default for a caught signal.
         unsafe { libc::signal(signal, handler as libc::sighandler_t) };
     }
 
@@ -220,9 +220,19 @@ mod signals {
     }
 
     /// Only for a group whose leader wasn't collected, so that its id can't have gone to another.
+    ///
+    /// A process that is being forked misses the signal, so this repeats it until nothing is left to
+    /// get it. That takes a few milliseconds, unless the system can't end a process now.
     pub fn kill(group: libc::pid_t) {
-        // SAFETY: takes plain numbers.
-        unsafe { libc::kill(-group, libc::SIGKILL) };
+        const TRIES: u32 = 500;
+        for _ in 0..TRIES {
+            // SAFETY: takes plain numbers. It fails once none of the group runs any more.
+            if unsafe { libc::kill(-group, libc::SIGKILL) } != 0 {
+                return;
+            }
+            // SAFETY: with no entries it only waits, here for a millisecond.
+            unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
+        }
     }
 
     fn exit(code: i32) -> ! {
@@ -248,19 +258,54 @@ mod signals {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
     use super::*;
+
+    /// A single signal misses a process that is being forked just then.
+    #[test]
+    fn a_stopped_command_leaves_nothing_that_it_was_just_starting() {
+        for round in 0..100 {
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo up; sleep 1000"]);
+            command.stdout(Stdio::piped());
+            let mut process = Process::start(&mut command).unwrap();
+            let mut output = process.output().unwrap();
+            output.read_exact(&mut [0; 3]).unwrap();
+            // The shell forks within these moments, so some round stops it in the middle of that.
+            let (said, moment) = (Instant::now(), Duration::from_micros(5 * round));
+            while said.elapsed() < moment {
+                std::hint::spin_loop();
+            }
+            process.stop();
+            let mut end = libc::pollfd {
+                fd: output.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `end` is one valid entry.
+            let ended = unsafe { libc::poll(&mut end, 1, 20_000) } == 1;
+            // Whatever is left, before this test fails.
+            process.stop();
+            process.child.wait().unwrap();
+            assert!(ended, "round {round}: something still has the output");
+        }
+    }
 
     /// `waitid` fails for a child that was collected, and its id may be another's.
     #[test]
     fn a_collected_command_keeps_its_status_and_is_not_asked_for_again() {
         let mut process = Process::start(Command::new("sh").args(["-c", "exit 3"])).unwrap();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let status = loop {
             if let Some(status) = process.end().unwrap() {
                 break status;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(20));
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
         };
         process.stop();
         assert_eq!(status.code(), Some(3));
