@@ -236,17 +236,17 @@ cargo run -p sysbeat -- --snap target/popup.png --scene busy --theme dark
 
 This works in debug builds only. A release build ignores the flags and starts the real app.
 
-GitHub runs the same checks on macOS and Windows for every push (`.github/workflows/ci.yml`), then starts
-the Windows build for a moment. A run started by hand (`gh workflow run ci.yml`) does so with a release
-build and keeps `sysbeat.exe` for a week. The Rust version is pinned there, as a new one may bring new
-lints.
+GitHub runs the same checks on macOS and Windows for pull requests and pushes to main, unless only
+Markdown changed (`.github/workflows/ci.yml`), then starts the Windows build for a moment. A run
+started by hand (`gh workflow run ci.yml`) does so with a release build and keeps `sysbeat.exe` for a
+week. The Rust version is pinned there, as a new one may bring new lints.
 
 ## Release builds
 
 - macOS: `scripts/bundle-macos.sh` makes `target/release/Sysbeat.app` for this Mac. Launch at login only
   works from this bundle, not from the bare binary. With `universal` it builds for Apple and Intel into
   `target/universal/` and leaves the app unsigned, for a release. The app needs macOS 13. That needs
-  `rustup target add x86_64-apple-darwin`.
+  `rustup target add x86_64-apple-darwin x86_64-pc-windows-msvc`, the second only for the notices.
 - Windows: `cargo build --release -p sysbeat --target x86_64-pc-windows-gnu`. `build.rs` adds the
   icon and the manifest, without which Windows refuses the taskbar strip. A release takes the program
   that `ci.yml` builds on Windows.

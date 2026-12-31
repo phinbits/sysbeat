@@ -15,9 +15,8 @@ const ADDED: &str = "added_plugins";
 /// What the user allowed last of each module that is an outside plugin's.
 const ALLOWED: &str = "allowed_plugins";
 
-/// `None` without a settings file, as in snapshots. Not in the folder of that file: its name ends in
-/// ".app", and with a folder inside macOS takes it for an app and lets nobody change it, this app's
-/// settings included.
+/// `None` without a settings file, as in snapshots. Not in the folder of that file, which holds
+/// nothing but settings: the user puts plugins here, and downloads and old versions lie beside it.
 pub fn plugin_folder(prefs: &Prefs) -> Option<PathBuf> {
     let settings = prefs.path()?.parent()?;
     Some(settings.with_file_name("Sysbeat").join("plugins"))

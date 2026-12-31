@@ -35,8 +35,10 @@ into an image without opening a window, in debug builds only.
 - A new setting goes into `write` or `values` and into `read` or `with`, so that the file and profiles
   have it.
 - The app stays close to idle: new work goes behind a need, and only a changed value is redrawn.
-- Add no network request that runs without a press, and no timer for one.
+- Add no network request that runs without a press, beside the two kinds under "Rules" in
+  `docs/development.md`, and no timer for one.
 - Never run an outside plugin's command before the user has allowed it. What it says is untrusted.
 - The plugin format is public: its keys keep their meaning. With a change of it, look at
   `skills/sysbeat-plugin/SKILL.md` too.
-- Only `crates/app` may use Rune. `unsafe` is for system calls only, each with a `SAFETY` comment.
+- Only `crates/app` may use Rune, but for its JSON parser and SVG filter in `crates/plugins` and its
+  Objective-C bindings in `crates/taskbar`. `unsafe` is for system calls only, each with a `SAFETY` comment.
