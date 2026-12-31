@@ -191,7 +191,7 @@ that it does have replaces the bundled one as a whole: to change one bar, write 
   or set `bars` to its own.
 
 The bundled `sysbeat.json` files are in
-[Sysbeat's repository](https://github.com/dandehoon/sysbeat/tree/main/plugins). Their commands are
+[Sysbeat's repository](https://github.com/phinbits/sysbeat/tree/main/plugins). Their commands are
 `sysbeat usage claude`, and the same with `agy`, `codex` or `opencode-go`.
 
 ### Another account
