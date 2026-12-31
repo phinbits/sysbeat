@@ -6,13 +6,19 @@ on:
     paths-ignore: ["**.md"]
   pull_request:
     paths-ignore: ["**.md"]
+  workflow_call:
+    inputs:
+      # Of the release this run builds for. Empty: the version in Cargo.toml.
+      version:
+        type: string
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # With the workflow's name, so that a release and a push don't cancel each other's jobs.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   # A run on main finishes, as only then its cache is saved for all others.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
@@ -31,6 +37,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST" --profile minimal --component rustfmt
       - run: cargo "+$RUST" fmt --all --check
+      # Here for want of a job of its own: what a release decides, tried on every push.
+      - run: release/test.sh
 
   check:
     strategy:
@@ -38,9 +46,11 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # A release builds without the cache, which takes longer.
+    timeout-minutes: ${{ inputs.version && 120 || 60 }}
     env:
-      # A release build for Windows takes 20 minutes, so only a run started by hand makes one.
+      # A release build for Windows takes 20 minutes, so only a run started by hand, here or as part of
+      # a release, makes one.
       BUILD: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'debug' }}
     defaults:
       run:
@@ -50,7 +60,9 @@ jobs:
       - run: |
           rustup toolchain install "$RUST" --profile minimal --component clippy
           rustup default "$RUST"
+      # Not for a release: what it publishes is built from nothing but what is pinned.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ !inputs.version }}
         with:
           cache-on-failure: true
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -59,6 +71,8 @@ jobs:
       - name: Build for Windows
         if: runner.os == 'Windows'
         run: cargo build --profile "${BUILD/debug/dev}" -p sysbeat --locked
+        env:
+          APP_VERSION: ${{ inputs.version }}
       - name: Start it for a moment
         if: runner.os == 'Windows'
         shell: pwsh
@@ -73,4 +87,5 @@ jobs:
         with:
           name: sysbeat-windows
           path: target/release/sysbeat.exe
-          retention-days: 7
+          # A release may wait 30 days for its approval.
+          retention-days: ${{ inputs.version && 30 || 7 }}

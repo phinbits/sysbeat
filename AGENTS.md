@@ -15,6 +15,9 @@ widget, and a popup with charts and settings. Linux isn't supported yet.
 - `crates/taskbar`: the strip on the Windows taskbar, on plain Win32, and on macOS the check whether
   the menu bar has room for the item. On both, whether the user is away.
   From Rune only its Objective-C bindings. Empty on other platforms.
+- `crates/update`: looks for a newer release and puts it in place of the running app. No UI framework.
+- `docs/`: what README.md, a short front page, only names: AI usage, settings, plugins and network
+  requests.
 - `crates/app`: the app: tray icon, popup, settings, launch at login. The only crate that may use
   [Rune](https://github.com/anomalyco/rune), the UI framework, which is still pre-release.
 
@@ -112,7 +115,8 @@ worker the active settings only: neither knows about profiles.
 
 `skills/sysbeat-plugin/references/format.md` has the format, which is public: its keys must keep their
 meaning. The skill ships with it, so look at `SKILL.md` with every change of the format, of `check` or of
-where the app keeps plugins. README.md only introduces plugins and links there.
+where the app keeps plugins. README.md only introduces plugins, and `docs/plugins.md` says how to use
+them. Both link there.
 
 - Put nothing but settings into the settings folder, `dev.sysbeat.app`: with a folder inside, macOS takes
   it for an app and refuses every write.
@@ -177,6 +181,25 @@ is a stranger's, so all of it is untrusted.
   the old version runs.
 - Where a plugin is from stays in the app's settings. A file in its folder could claim anything.
 
+## Updates
+
+`crates/update` looks and installs, `updates.rs` in the app says when and `update_page.rs` shows it.
+
+- Only a release build has updates: the certificate is embedded when `APP_VERSION` is set and
+  `release/certificate.pem` is there. Any other build has no page, no row and no request.
+- A release has `update.txt`, the list of its files, and its signature by that certificate. The form of the
+  list, the names of the files and the bundle id can't change, as installed versions expect them.
+- Nothing is offered unless the signature fits, and nothing is installed unless the file has the signed size
+  and hash, on macOS also the certificate's code signature.
+- The old app is only moved, so that it can go back. On macOS the two change places in one step. The new
+  one removes it once the old process has ended.
+- One install or tidy at a time, held by a lock file, as macOS can start a second copy.
+- A new app is run before it takes the old one's place: `sysbeat version` prints the version and ends,
+  without a window or settings. Installed versions expect that, and on macOS
+  `LSMinimumSystemVersion` in the `Info.plist`. The old app goes only once the new one has started.
+- The switch, the time of the last look and the version it found are beside the settings, so that no
+  profile has them. Only the version is kept: an install reads and checks the list again.
+
 ## Bundled plugins
 
 The usage modules are plugins in the public format (`bundled.rs`). Their program `sysbeat` is the app
@@ -222,14 +245,56 @@ lints.
 
 ## Release builds
 
-- macOS: `scripts/bundle-macos.sh` makes `target/release/Sysbeat.app`. Launch at login only works
-  from this bundle, not from the bare binary.
+- macOS: `scripts/bundle-macos.sh` makes `target/release/Sysbeat.app` for this Mac. Launch at login only
+  works from this bundle, not from the bare binary. With `universal` it builds for Apple and Intel into
+  `target/universal/` and leaves the app unsigned, for a release. The app needs macOS 13. That needs
+  `rustup target add x86_64-apple-darwin`.
 - Windows: `cargo build --release -p sysbeat --target x86_64-pc-windows-gnu`. `build.rs` adds the
-  icon and the manifest, without which Windows refuses the taskbar strip.
+  icon and the manifest, without which Windows refuses the taskbar strip. A release takes the program
+  that `ci.yml` builds on Windows.
 - The icon is drawn in `crates/app/icon/`. After a change, make both icon files again by hand:
   - `sysbeat.icns`: `icon-16.svg` for 16 pt (16 and 32 px), `icon.svg` for the rest.
   - `sysbeat.ico`: `icon-16.svg` up to 24 px, `icon.svg` from 32 px. Set the `viewBox` of both to
     `42 42 428 428` first, as Windows icons have less margin.
+
+### A release
+
+Run the workflow "Release" on main (`gh workflow run release.yml`) and approve the environment
+`release`. Nothing else is done by hand, and no file is changed for a release.
+
+It picks the next version after the last tag: minor when there is a `feat:` commit since then, otherwise
+patch, or what you pick as `level`; the first release is 0.1.0. The tag of the release is the only place
+that holds the version. The build gets it in `APP_VERSION`; a normal build takes the one in `Cargo.toml`,
+which stays. The notes are written from the commits.
+
+After the tests and the build it waits for the approval. Then it signs, publishes `Sysbeat.dmg`,
+`Sysbeat.exe`, `update.txt` and `update.txt.sig`, and points the cask in `phinbits/homebrew-tap` at the
+new version. In a private repository it only tests and builds.
+
+- If the job "tap" fails, run only that job again.
+- If "release" fails, run the failed jobs again, within 30 days. A draft it left behind is replaced, and
+  a release already public from this commit is kept, so the tap still follows. A version lower than the
+  latest release is refused.
+- If a workflow on main changed since the run started, GitHub refuses to publish: start a new run.
+- The file names must not change: README.md and the app link to them.
+- The scripts in `release/` and `.github/next-version.sh` are the same as in PhinKey; only `app.conf`
+  differs. Change both.
+
+To try the signing on a Mac, set `MAC_CERTIFICATE_P12` and `MAC_CERTIFICATE_PASSWORD` to a throwaway
+certificate, put its public half at `release/certificate.pem` in a copy of the repository, and run
+`release/package.sh <version> <folder with the app and Sysbeat.exe> <new folder>`. It adds a keychain of
+its own to the search list while it runs.
+
+### Set up once
+
+- `release/certificate.pem`: the public half of the signing certificate. Without it nothing can be
+  released. Changing the certificate cuts installed apps off from updates, and macOS asks them for their
+  permissions again.
+- Environment `release`: a required reviewer, deployments from `main` only, and the secrets
+  `MAC_CERTIFICATE_P12` (base64) and `MAC_CERTIFICATE_PASSWORD`.
+- Environment `tap`: deployments from `main` only, and the secret `TAP_DEPLOY_KEY`, a deploy key that
+  can write only to the tap.
+- Make both environments before the first run: GitHub creates a missing one without any protection.
 
 ## Rules
 
@@ -246,11 +311,12 @@ lints.
   which adapters are hardware, so VPN and WSL traffic would count twice.
 - On macOS, list processes with `ps`, not sysinfo, which can't see those of other users.
 - The app itself contacts two outside servers: one tells the public IP, the other's answer time is
-  the latency. Both only while the network panel is open, and each has a switch. GitHub is a third, only
-  when the user presses "Add" or "Update".
-- The only requests that may run in the background are those of the usage modules: only once the
-  user turned one on, only while it is needed, and at least 5 minutes apart (`usage::shortest`). Add
-  no others.
+  the latency. Both only while the network panel is open, and each has a switch. GitHub is a third, when
+  the user presses "Add", "Update" or "Check now", and for a newer Sysbeat as the popup is opened.
+- The only requests that may run without a press are those of the usage modules and the look for a newer
+  Sysbeat. The first only once the user turned one on, only while it is needed, and at least 5 minutes
+  apart (`usage::shortest`). The second only as the user opens the popup, at most once a day, and it has a
+  switch. Add no others, and no timer for these.
 - There is always something to click: without it, Settings and Quit would be out of reach. So the tray
   icon hides only on Windows, and only while the strip is on the taskbar. Neither has a menu:
   a right-click opens the overview, and Quit is at the end of the settings.
