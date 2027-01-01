@@ -237,9 +237,9 @@ cargo run -p sysbeat -- --snap target/popup.png --scene busy --theme dark
 This works in debug builds only. A release build ignores the flags and starts the real app.
 
 GitHub runs the same checks on macOS and Windows for pull requests and pushes to main, unless only
-Markdown changed (`.github/workflows/ci.yml`), then starts the Windows build for a moment. A run
-started by hand (`gh workflow run ci.yml`) does so with a release build and keeps `sysbeat.exe` for a
-week. The Rust version is pinned there, as a new one may bring new lints.
+Markdown changed (`.github/workflows/ci.yml`), then starts the Windows build for a moment. They can
+also be started by hand (`gh workflow run ci.yml`). The Rust version is pinned there, as a new one may
+bring new lints.
 
 ## Release builds
 
@@ -249,7 +249,7 @@ week. The Rust version is pinned there, as a new one may bring new lints.
   `rustup target add x86_64-apple-darwin x86_64-pc-windows-msvc`, the second only for the notices.
 - Windows: `cargo build --release -p sysbeat --target x86_64-pc-windows-gnu`. `build.rs` adds the
   icon and the manifest, without which Windows refuses the taskbar strip. A release takes the program
-  that `ci.yml` builds on Windows.
+  that the job "windows" in `.github/workflows/release.yml` builds on Windows.
 - The icon is drawn in `crates/app/icon/`. After a change, make both icon files again by hand:
   - `sysbeat.icns`: `icon-16.svg` for 16 pt (16 and 32 px), `icon.svg` for the rest.
   - `sysbeat.ico`: `icon-16.svg` up to 24 px, `icon.svg` from 32 px. Set the `viewBox` of both to
@@ -268,7 +268,7 @@ which stays. The notes are written from the commits.
 After the tests and the build it waits for the approval. Then it signs, publishes `Sysbeat.dmg`,
 `Sysbeat.exe`, `update.txt`, `update.txt.sig` and `THIRD-PARTY-NOTICES.txt` (the licences of what the
 app contains, written by `release/notices.py` during the build), and points the cask in `phinbits/homebrew-tap` at the
-new version. In a private repository it only tests and builds.
+new version. A private repository can't release: the run fails at its start.
 
 - If the job "tap" fails, run only that job again.
 - If "release" fails, run the failed jobs again, within 30 days. A draft it left behind is replaced, and
@@ -286,6 +286,7 @@ its own to the search list while it runs.
 
 ### Set up once
 
+- A public repository. On a free plan a private one can't hold "release" back for approval.
 - `release/certificate.pem`: the public half of the signing certificate. Without it nothing can be
   released. Changing the certificate cuts installed apps off from updates, and macOS asks them for their
   permissions again.
