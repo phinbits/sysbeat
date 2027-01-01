@@ -34,6 +34,8 @@ mod saved;
 mod scenes;
 mod settings;
 mod settings_page;
+#[cfg(debug_assertions)]
+mod showcase;
 mod stats;
 mod step_row;
 mod style_page;
@@ -119,7 +121,7 @@ fn helper(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
 }
 
 fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
-    // Debug builds can snapshot the popup alone, with Rune's `--snap`.
+    // Debug builds can snapshot the popup alone, or the gauges, with Rune's `--snap`.
     let headless = rune::is_headless();
     let prefs = if headless {
         Prefs::memory()
@@ -163,6 +165,10 @@ fn windows() -> Result<Vec<AnyWindowSpec>, Box<dyn Error>> {
     }
     let popup = WindowSpec::from_app("popup", popup).options(popup_window());
     windows.insert(0, popup.boxed());
+    #[cfg(debug_assertions)]
+    if headless {
+        windows.push(WindowSpec::from_app("gauges", showcase::app()).boxed());
+    }
     Ok(windows)
 }
 

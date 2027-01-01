@@ -236,6 +236,12 @@ cargo run -p sysbeat -- --snap target/popup.png --scene busy --theme dark
 
 This works in debug builds only. A release build ignores the flags and starts the real app.
 
+The README's picture of the gauges is drawn by `showcase.rs`, on a Mac, so that it has the macOS font:
+
+```sh
+cargo run -p sysbeat -- --snap docs/images/gauges.png --window gauges --scale 3
+```
+
 GitHub runs the same checks on macOS and Windows for pull requests and pushes to main, unless only
 Markdown changed (`.github/workflows/ci.yml`), then starts the Windows build for a moment. They can
 also be started by hand (`gh workflow run ci.yml`). The Rust version is pinned there, as a new one may

@@ -4,7 +4,7 @@
 
 <p align="center">A light system monitor for macOS and Windows that shows only what you ask for.</p>
 
-<p align="center"><img src="docs/images/popup.png" width="840" alt="Three Sysbeat panels: the overview, CPU and GPU details, and the settings of a gauge's style"></p>
+<p align="center"><img src="docs/images/gauges.png" width="840" alt="Sysbeat's gauges for CPU, memory, network and battery in the Standard, Compact, Bars and Pies looks, with colors by level, with charts and with colors of their own, and in the macOS menu bar, on the Windows taskbar and floating"></p>
 
 ## Why Sysbeat
 
@@ -18,6 +18,8 @@
 ## What it shows
 
 CPU, GPU, memory, network, disk and battery. Click a gauge for its charts and details, or right-click for the overview.
+
+<p align="center"><img src="docs/images/popup.png" width="840" alt="Three Sysbeat panels: the overview, CPU and GPU details, and the settings of a gauge's style"></p>
 
 ## Get it
 
