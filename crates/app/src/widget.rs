@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use rune::tok::{self, radius};
+use rune::tok::{self, Theme, radius};
 use rune::{
     App, AppHandle, AppSpec, CpuFirst, Cx, Drag, El, Phase, Pixels, PointerPress, Tx,
     WindowOptions, WindowPlacement, el, row,
@@ -14,8 +14,8 @@ use crate::placement;
 use crate::popup::ROUNDED;
 use crate::tray::{Actions, tooltip};
 
-const HEIGHT: f32 = 30.0;
-const PADDING: f32 = 7.0;
+pub const HEIGHT: f32 = 30.0;
+pub const PADDING: f32 = 7.0;
 /// A press that moves less than this is a click.
 const SLOP: f32 = 4.0;
 
@@ -140,29 +140,50 @@ fn on_placement(widget: &mut Widget, placement: WindowPlacement, _: &mut Tx) -> 
 fn view(widget: &Widget, cx: &mut Cx<Widget>) -> El {
     let dark = cx.system_dark();
     let theme = tok::theme(dark);
-    let scale = cx.env().scale;
-    let style = GaugeStyle {
-        height: (HEIGHT * scale).round() as u32,
-        scale,
-        ink: if dark { [255; 3] } else { [0; 3] },
+    let strip = Strip {
+        renderer: &widget.renderer,
+        scale: cx.env().scale,
+        dark,
     };
-    let image = widget.renderer.strip(&widget.gauges, style);
-    let width = image.width as f32 / scale;
-    let pixels = &widget.pixels;
-    pixels.set(image.width, image.height, image.rgba);
-    row()
+    card(theme)
         .key("gauges")
         .role("button")
         .label(tooltip(&widget.gauges))
         .w_full()
         .h_full()
+        .on_drag(drag)
+        .on_secondary_press(overview)
+        .child(strip.draw(&widget.gauges, &widget.pixels, HEIGHT))
+}
+
+/// Draws gauges as an image, in the ink for a dark or a light background.
+pub struct Strip<'a> {
+    pub renderer: &'a GaugeRenderer,
+    pub scale: f32,
+    pub dark: bool,
+}
+
+impl Strip<'_> {
+    pub fn draw(&self, gauges: &[Gauge], pixels: &Pixels, height: f32) -> El {
+        let style = GaugeStyle {
+            height: (height * self.scale).round() as u32,
+            scale: self.scale,
+            ink: if self.dark { [255; 3] } else { [0; 3] },
+        };
+        let image = self.renderer.strip(gauges, style);
+        let width = image.width as f32 / self.scale;
+        pixels.set(image.width, image.height, image.rgba);
+        el().size(width, height).pixels(pixels)
+    }
+}
+
+/// What the gauges are on.
+pub fn card(theme: Theme) -> El {
+    row()
         .center()
         .radius(if ROUNDED { radius::LG } else { 0.0 })
         .fill(theme.card)
         .border(1.0, theme.card_border)
-        .on_drag(drag)
-        .on_secondary_press(overview)
-        .child(el().size(width, HEIGHT).pixels(pixels))
 }
 
 /// Moves the widget, or opens the gauge under a pointer that stayed put. `drag` counts from the
