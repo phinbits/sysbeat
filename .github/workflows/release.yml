@@ -37,6 +37,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # A private repository on a free plan can't hold "release" back for approval.
+      - name: Check that the repository is public and has the certificate
+        run: |
+          [[ $PRIVATE == false ]] || { echo "::error::The repository has to be public"; exit 1; }
+          [[ -f release/certificate.pem ]] || { echo "::error::release/certificate.pem is missing"; exit 1; }
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
       - id: version
         run: |
           version=$(.github/next-version.sh "$LEVEL" notes.md)
@@ -45,21 +52,15 @@ jobs:
           { echo "## $version"; cat notes.md; } >>"$GITHUB_STEP_SUMMARY"
         env:
           LEVEL: ${{ inputs.level }}
-      - name: Check that there is a certificate to sign with
-        if: ${{ !github.event.repository.private }}
-        run: test -f release/certificate.pem || { echo "::error::release/certificate.pem is missing"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: notes.md
           retention-days: 30
 
-  # Also builds sysbeat.exe and keeps it.
   test:
     needs: version
     uses: ./.github/workflows/ci.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
 
   mac:
     needs: version
@@ -85,19 +86,43 @@ jobs:
           path: Sysbeat.app.tar
           retention-days: 30
 
-  private:
-    needs: [version, test, mac]
-    if: github.event.repository.private
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
-      - run: echo "::notice::The repository is private, so the app was built and tested, but nothing was signed or published."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache, as for the Mac.
+      - run: |
+          rustup toolchain install "$RUST" --profile minimal
+          rustup default "$RUST"
+      - run: cargo build --release -p sysbeat --locked
+        env:
+          APP_VERSION: ${{ needs.version.outputs.version }}
+      - name: Start it for a moment
+        shell: pwsh
+        run: |
+          $app = Start-Process target/release/sysbeat.exe -PassThru -RedirectStandardError errors.txt
+          Start-Sleep 15
+          Get-Content errors.txt
+          if ($app.HasExited) { throw "It ended with $($app.ExitCode)" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sysbeat-windows
+          path: target/release/sysbeat.exe
+          if-no-files-found: error
+          # A release may wait 30 days for its approval.
+          retention-days: 30
 
   # Waits for approval. It builds nothing and runs no code but this repository's.
   release:
-    needs: [version, test, mac]
-    if: ${{ !github.event.repository.private }}
+    needs: [version, test, mac, windows]
     environment: release
     runs-on: macos-latest
     timeout-minutes: 20
@@ -152,6 +177,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: phinbits/homebrew-tap
+          # Stays in the checkout, as update-tap.sh pushes with it.
           ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
           path: tap
       - run: release/update-tap.sh "$VERSION" "$SHA256" tap
