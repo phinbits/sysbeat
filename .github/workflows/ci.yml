@@ -65,7 +65,7 @@ jobs:
             ~/.cargo/git/db
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       # On one system, as it looks at the libraries for both.
       - name: Check the licences of all libraries
         if: runner.os == 'macOS'
